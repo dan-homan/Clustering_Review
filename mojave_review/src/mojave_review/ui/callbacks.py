@@ -38,6 +38,9 @@ from ..recommendations.notebook_format import (
     format_submission_text, strip_for_notes,
 )
 from ..recommendations.schema import Recommendation
+from ..recommendations.stage3_draft import (
+    delete_drafts, load_draft, save_draft,
+)
 from ..recommendations.store import (
     archive_considered_submissions, is_submitted, list_other_reviewer_slugs,
     load_recommendation, load_recommendation_by_slug, reviewer_slug, source_phase,
@@ -410,17 +413,50 @@ def register_callbacks(
                 return no_update, f"Seed failed: {e}"
             return text, "Seeded from submission summary (edit, then Save)."
 
+        def _clear_note_draft(source: str, admin: str) -> None:
+            """Drop the drafted note prose, keeping the decisions. Used when the
+            box's content stops being in-progress: appended to the ledger, or
+            thrown away by an explicit reseed."""
+            draft = load_draft(recommendations_dir, source, admin)
+            if not draft.note_text:
+                return
+            draft.source, draft.admin = source, admin
+            draft.note_text = ""
+            try:
+                save_draft(recommendations_dir, draft)
+            except OSError:
+                pass  # a draft is a convenience; never fail the render over it
+
         # ---- Stage 3: dated-note box — seed from pending reviewer comments -
+        # A hand-trimmed note is in-progress Stage-3 work like any decision, so
+        # the saved draft wins over a fresh seed: re-seeding on every source
+        # switch is exactly what threw the admin's edits away. "↻ Reseed from
+        # submissions" is the explicit way back to the generated text — it is
+        # the one trigger that ignores the draft (and is documented as
+        # "discards edits").
         @app.callback(
             Output("stage3-note-input", "value"),
             Input("source-picker", "value"),
             Input("reseed-stage3-note-btn", "n_clicks"),
             Input("submit-trigger", "data"),
+            Input("reload-counter", "data"),
         )
-        def _seed_stage3_note(source_folder, _reseed_n, _submit_trigger):
+        def _seed_stage3_note(source_folder, _reseed_n, _submit_trigger,
+                              _reload_counter):
             src = _source_from_folder(source_folder) if source_folder else None
             if src is None:
                 return ""
+            admin = current_reviewer(reviewer)
+            if ctx.triggered_id != "reseed-stage3-note-btn":
+                saved = load_draft(recommendations_dir, src.source,
+                                   admin).note_text
+                if saved.strip():
+                    return saved
+            else:
+                # Reseeding replaces the box programmatically, which fires no
+                # blur — so clear the drafted prose here, or the next visit
+                # would restore the very text the admin just discarded.
+                _clear_note_draft(src.source, admin)
             return pending_notes_seed(recommendations_dir, src.source)
 
         # ---- Stage 3: dated-note box — append to the ledger ----------------
@@ -450,6 +486,10 @@ def register_callbacks(
                 write_note(notes_dir, src.source, md)
             except Exception as e:
                 return f"Add failed: {e}", no_update, no_update
+            # Appended to the ledger: the box is cleared below, so the draft
+            # must be too or the next visit would resurrect the note that was
+            # already recorded.
+            _clear_note_draft(src.source, current_reviewer(reviewer))
             from datetime import datetime
             return (f"Added {datetime.now().strftime('%H:%M:%S')}.",
                     int(counter or 0) + 1, "")
@@ -494,7 +534,13 @@ def register_callbacks(
             except Exception:
                 current_df = None
             view = build_aggregation_view(src.source, recs, current_df)
-            children = build_aggregation_children(view)
+            # Restore this admin's in-progress decisions. Keys for rows that no
+            # longer exist (a vote withdrawn, an edit re-keyed) are ignored by
+            # the renderer, so a changed submission set degrades to "the rows
+            # that still exist keep their picks".
+            draft = load_draft(recommendations_dir, src.source,
+                               current_reviewer(reviewer))
+            children = build_aggregation_children(view, draft)
             # When the source is already finalized and there are no open
             # submissions, the empty panel can read as "broken". Make it clear
             # the panel is just waiting for a follow-up round.
@@ -556,6 +602,106 @@ def register_callbacks(
                        f" · preview {'ON' if on else 'off'}")
             preview = rec.to_dict() if (on and not rec.is_empty()) else None
             return preview, summary
+
+        # ---- Stage 3 aggregation: autosave the in-progress decisions -------
+        # The panel's rows are rebuilt from scratch on every source change, ↻
+        # Reload and new submission, so without this every pick lives only in
+        # the rendered components and dies with them. Persist them to
+        # <recs>/<source>/stage3/draft_<admin>.json; _build_agg_panel reads it
+        # back, which is what makes the decisions survive a model switch, a
+        # source switch and a restart.
+        #
+        # Dropdown / checkbox changes save immediately; the free-text reasons
+        # commit on BLUR (n_blur) rather than per keystroke — the same
+        # commit-on-blur the recommendations panel uses for comments, and the
+        # reason a blurred value is read from State.
+        #
+        # Only picks that DIFFER from the panel's computed default are stored
+        # (see AggregationView.store_payload's rob_defaults), so just opening a
+        # source never leaves a draft file behind.
+        @app.callback(
+            Output("agg-draft-status", "children"),
+            Input({"type": "agg-rob-final", "cid": ALL}, "value"),
+            Input({"type": "agg-edit-accept", "key": ALL}, "value"),
+            Input({"type": "agg-rob-reason", "cid": ALL}, "n_blur"),
+            Input({"type": "agg-edit-reason", "key": ALL}, "n_blur"),
+            State({"type": "agg-rob-final", "cid": ALL}, "id"),
+            State({"type": "agg-rob-reason", "cid": ALL}, "value"),
+            State({"type": "agg-rob-reason", "cid": ALL}, "id"),
+            State({"type": "agg-edit-accept", "key": ALL}, "id"),
+            State({"type": "agg-edit-reason", "key": ALL}, "value"),
+            State({"type": "agg-edit-reason", "key": ALL}, "id"),
+            State("agg-view-store", "data"),
+            prevent_initial_call=True,
+        )
+        def _autosave_agg_draft(final_vals, accept_vals, _rob_blurs, _edit_blurs,
+                                final_ids, rob_reason_vals, rob_reason_ids,
+                                accept_ids, edit_reason_vals, edit_reason_ids,
+                                store_payload):
+            # The source comes from agg-view-store, NOT source-picker: the
+            # store is published in the same response as the children these
+            # inputs belong to, so it always names the source whose rows are
+            # actually on screen.
+            source = (store_payload or {}).get("source") or ""
+            if not source:
+                return no_update
+            defaults = (store_payload or {}).get("rob_defaults") or {}
+            finals = {}
+            for i, v in zip(final_ids or [], final_vals or []):
+                cid = str(i["cid"])
+                if (v or "") != defaults.get(cid, ""):
+                    finals[cid] = v or ""
+            admin = current_reviewer(reviewer)
+            draft = load_draft(recommendations_dir, source, admin)
+            draft.source, draft.admin = source, admin
+            draft.robustness_finals = finals
+            draft.robustness_reasons = {
+                str(i["cid"]): (v or "")
+                for i, v in zip(rob_reason_ids or [], rob_reason_vals or [])
+                if (v or "").strip()
+            }
+            draft.accepted_edit_keys = [
+                i["key"] for i, v in zip(accept_ids or [], accept_vals or [])
+                if v and "y" in v
+            ]
+            draft.edit_reasons = {
+                i["key"]: (v or "")
+                for i, v in zip(edit_reason_ids or [], edit_reason_vals or [])
+                if (v or "").strip()
+            }
+            try:
+                save_draft(recommendations_dir, draft)
+            except OSError as e:
+                return f"Draft not saved: {e}"
+            return ""
+
+        # ---- Stage 3 aggregation: autosave the dated-note box --------------
+        # Deliberately its OWN callback, keyed only on the textarea's blur: the
+        # decision autosave above re-fires whenever the panel's rows are
+        # rebuilt (a source switch does that), and if the note rode along it
+        # could write the outgoing source's prose under the incoming source's
+        # name. Blur is a real user action on the box, so there is no such
+        # window here.
+        @app.callback(
+            Output("agg-draft-status", "children", allow_duplicate=True),
+            Input("stage3-note-input", "n_blur"),
+            State("stage3-note-input", "value"),
+            State("source-picker", "value"),
+            prevent_initial_call=True,
+        )
+        def _autosave_stage3_note(_n_blur, text, source_folder):
+            src = _source_from_folder(source_folder) if source_folder else None
+            if src is None:
+                return no_update
+            admin = current_reviewer(reviewer)
+            draft = load_draft(recommendations_dir, src.source, admin)
+            draft.source, draft.admin = src.source, admin
+            draft.note_text = text or ""
+            try:
+                save_draft(recommendations_dir, draft)
+            except OSError as e:
+                return f"Draft not saved: {e}"
+            return ""
 
         # ---- Stage 3 apply: confirm modal open / cancel -------------------
         _AGG_MODAL_OVERLAY = {
@@ -674,6 +820,11 @@ def register_callbacks(
                     slugs = [reviewer_slug(r.reviewer) for r in recs]
                     archive_considered_submissions(
                         recommendations_dir, src.source, slugs, date=today)
+                    # Round concluded: the in-progress drafts have served their
+                    # purpose, and leaving them would pre-fill the NEXT round's
+                    # panel with this one's picks. The reload-counter bump
+                    # below re-renders the panel without them.
+                    delete_drafts(recommendations_dir, src.source)
                 except Exception as e:
                     return fail(f"Finalize failed: {e}")
                 return (hide, no_update, no_update, no_update,

@@ -859,6 +859,16 @@ def build_layout(results_dir: Path, reviewer: str, admin: bool = False,
                                     style={"marginLeft": "1em", "fontSize": "0.8em",
                                            "fontWeight": 600, "color": "#1a7"},
                                 ),
+                                # Normally empty — the decision autosave is
+                                # silent; this only ever shows a write failure
+                                # (read-only mount, full disk), since a draft
+                                # that didn't save looks identical to one that
+                                # did until the panel is next rebuilt.
+                                html.Span(
+                                    id="agg-draft-status",
+                                    style={"marginLeft": "0.75em", "fontSize": "0.8em",
+                                           "fontWeight": 600, "color": "#c0392b"},
+                                ),
                             ],
                             style={"padding": "0.2em 1.25em 0.4em",
                                    "display": "flex", "alignItems": "center",

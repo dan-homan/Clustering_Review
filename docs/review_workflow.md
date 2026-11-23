@@ -31,6 +31,8 @@ recommendations/<source>/
   submitted/<slug>.json               ← live suggestion (mutable; resubmit overwrites)
   stage3/aggregated.json              ← transient: the composed rec staged for apply
                                         (mojave-apply moves it to applied/)
+  stage3/draft_<admin-slug>.json      ← the admin's IN-PROGRESS aggregation decisions
+                                        (autosaved; cleared when the round is applied)
   applied/<YYYY-MM-DD>__<stem>.json   ← archive of every applied rec (flat; existing
                                         mojave-apply scheme). Stage-3 applies land
                                         here as <date>__aggregated.json
@@ -152,6 +154,9 @@ Cross-ID / use-in-fit:
   the plots → **Apply aggregated…** (confirm modal → one-click `mojave-apply`).
   Needs `find_clusters.py` reachable (`$MOJAVE_CODE` or `<results-dir>/..`) and
   `$MOJAVE_DATA` for plot regen.
+  Decisions **autosave** to `stage3/draft_<admin-slug>.json`, so reconciling a
+  source can be interrupted — switch models to compare, move to another source,
+  close the app — and picked up where it was left. See "Stage-3 drafts" below.
 
 ## Stage-2 procedure (builder)
 
@@ -230,6 +235,56 @@ A single admin (aggregation) "Apply" (`ui/callbacks._apply_aggregated`) produces
 narrative), written from the same Stage 3 apply event. If the `mojave-apply`
 subprocess fails, nothing else is changed (it is fail-safe before any
 destructive write); the failure output is surfaced in the panel.
+
+4. The **Stage-3 drafts are cleared** — see below.
+
+## Stage-3 drafts (`stage3/draft_<admin-slug>.json`)
+
+Reconciling a source is not a single sitting. The admin flips between models to
+see what a reviewer meant, jumps to another source, comes back tomorrow — and
+the aggregation panel rebuilds its rows from scratch on every source change, ↻
+Reload and incoming submission. So the decisions are **autosaved to disk**
+(`recommendations/<source>/stage3/draft_<admin-slug>.json`,
+`recommendations/stage3_draft.py`) and restored by `_build_agg_panel`:
+
+- **What persists**: the per-cluster Final picks, their reasons, the per-edit
+  Accept checkboxes and their reasons, and the 📝 dated-note textarea. *Not* the
+  "Preview aggregated on plots" checkbox — that changes what the plots show, so
+  it starts off every time.
+- **When it saves**: dropdowns and checkboxes immediately; free text on **blur**
+  (the same commit-on-blur the recommendations panel uses for comments). The
+  note box has its own callback keyed on its blur alone, so a panel rebuild can
+  never carry the outgoing source's prose onto the incoming one.
+- **Only non-default picks are stored.** `AggregationView.store_payload()`
+  publishes `rob_defaults` (each row's computed majority default) and the
+  autosave records a Final only where the admin's pick differs. Merely opening
+  a source therefore leaves no file behind, and an "empty" draft deletes itself
+  rather than being written.
+- **One file per admin** (`draft_<slug>.json`), so two admins on one source
+  don't clobber each other. It lives under `recommendations/`, so it rides the
+  normal server sync.
+- **Never invalidated by changing data.** A new submission, a withdrawn vote, a
+  re-keyed edit, a re-applied model: the draft is matched by cluster id / edit
+  key when the panel re-renders, stale keys are ignored, and everything that
+  still exists keeps its pick. Losing an admin's work to a data change would be
+  worse than restoring a pick they can see and change.
+- **Cleared when the round concludes**, and only then — otherwise the next round
+  would open pre-filled with the last one's decisions. Two endings, two call
+  sites of `stage3_draft.delete_drafts`: the in-app "no changes" finalize
+  (`_apply_aggregated`), and `mojave-apply --stage3-meta`
+  (`cli/apply._apply_stage3_meta`). The cut-n-paste path clears at the
+  *commit*, not when the app generates the command — an admin who never runs
+  the command keeps their work. `stage3/aggregated.json` is not a draft and is
+  untouched.
+- **Note on the 📝 box**: it used to re-seed from pending reviewer comments on
+  every source change, which threw away hand-trimmed prose the same way. The
+  saved draft now wins; **↻ Reseed from submissions** is the explicit way back
+  to the generated text (it already warns that it discards edits). Both ways
+  the prose stops being in progress — reseeding it away, and **➕ Add dated
+  note to log** consuming it into the ledger — clear `note_text` from the
+  draft, keeping the decisions. Neither fires a blur (both replace the box
+  programmatically), so without that the next visit would resurrect text the
+  admin had already discarded or recorded.
 
 ## In-app surfacing
 

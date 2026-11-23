@@ -7,6 +7,11 @@ pattern-matching IDs so a single callback can collect them:
 * robustness reason : ``{"type": "agg-rob-reason", "cid": <int>}``  (input)
 * edit accept       : ``{"type": "agg-edit-accept","key": <str>}``  (checklist)
 * edit reason       : ``{"type": "agg-edit-reason","key": <str>}``  (input)
+
+Every input can be pre-filled from a saved :class:`Stage3Draft`, which is how
+in-progress decisions survive a source switch, a ↻ Reload or a new session. A
+draft's keys are matched by cluster id / edit key, so entries for rows that no
+longer exist are simply ignored and the rest still restore.
 """
 
 from __future__ import annotations
@@ -14,6 +19,7 @@ from __future__ import annotations
 from dash import dcc, html
 
 from ..recommendations.aggregate import AggregationView
+from ..recommendations.stage3_draft import Stage3Draft
 
 _TH = {"textAlign": "left", "padding": "0.25em 0.6em", "borderBottom": "2px solid #ccc",
        "fontSize": "0.8em", "color": "#444", "whiteSpace": "nowrap"}
@@ -27,7 +33,7 @@ def _flag(v: bool) -> str:
     return "Robust" if v else "Non-robust"
 
 
-def _robustness_table(view: AggregationView) -> html.Table:
+def _robustness_table(view: AggregationView, draft: Stage3Draft) -> html.Table:
     head = (
         [html.Th("Cluster", style=_TH), html.Th("Current", style=_TH)]
         + [html.Th(rv, style=_TH) for rv in view.reviewers]
@@ -42,7 +48,14 @@ def _robustness_table(view: AggregationView) -> html.Table:
             txt = "·" if v is None else _flag(v)
             color = "#999" if v is None else ("#0a6" if v else "#c0392b")
             vote_cells.append(html.Td(txt, style={**_TD, "color": color}))
+        # The draft wins over the computed majority default — restoring a
+        # saved panel must reproduce what the admin last saw, including an
+        # explicit "—" (no decision) they chose over the default.
         default = "robust" if r.default_final else "non-robust"
+        saved = draft.robustness_finals.get(str(r.cid))
+        if saved is not None:
+            default = saved
+        reason = draft.robustness_reasons.get(str(r.cid), "")
         rows.append(html.Tr(
             [
                 html.Td(str(r.cid), style={**_TD, "fontWeight": 600}),
@@ -60,7 +73,7 @@ def _robustness_table(view: AggregationView) -> html.Table:
                 ), style=_TD),
                 html.Td(dcc.Input(
                     id={"type": "agg-rob-reason", "cid": r.cid},
-                    type="text", value="", placeholder="why…",
+                    type="text", value=reason, placeholder="why…",
                     style=_REASON_STYLE,
                 ), style={**_TD, "minWidth": "180px"}),
             ]
@@ -69,22 +82,25 @@ def _robustness_table(view: AggregationView) -> html.Table:
                       style={"borderCollapse": "collapse", "width": "100%"})
 
 
-def _edits_table(view: AggregationView) -> html.Table:
+def _edits_table(view: AggregationView, draft: Stage3Draft) -> html.Table:
     head = [html.Th("Suggested edit", style=_TH), html.Th("Proposed by", style=_TH),
             html.Th("Accept", style=_TH), html.Th("Reason (optional)", style=_TH)]
     rows = []
+    accepted = set(draft.accepted_edit_keys)
     for e in view.edit_rows:
         rows.append(html.Tr([
             html.Td(e.description, style={**_TD, "fontFamily": "ui-monospace, monospace"}),
             html.Td(", ".join(e.proposers), style={**_TD, "color": "#555"}),
             html.Td(dcc.Checklist(
                 id={"type": "agg-edit-accept", "key": e.key},
-                options=[{"label": "", "value": "y"}], value=[],
+                options=[{"label": "", "value": "y"}],
+                value=["y"] if e.key in accepted else [],
                 style={"fontSize": "0.9em"},
             ), style={**_TD, "textAlign": "center"}),
             html.Td(dcc.Input(
                 id={"type": "agg-edit-reason", "key": e.key},
-                type="text", value="", placeholder="why…",
+                type="text", value=draft.edit_reasons.get(e.key, ""),
+                placeholder="why…",
                 style=_REASON_STYLE,
             ), style={**_TD, "minWidth": "180px"}),
         ]))
@@ -125,8 +141,15 @@ def _section_title(text: str) -> html.Div:
                                  "margin": "0.8em 0 0.3em", "color": "#333"})
 
 
-def build_aggregation_children(view: AggregationView) -> list:
-    """The dynamic body of the aggregation panel for one source."""
+def build_aggregation_children(
+    view: AggregationView, draft: Stage3Draft | None = None,
+) -> list:
+    """The dynamic body of the aggregation panel for one source.
+
+    ``draft`` pre-fills the decision inputs with the admin's saved in-progress
+    picks; omit it (or pass an empty draft) for a panel at its defaults.
+    """
+    draft = draft or Stage3Draft()
     if view.is_empty():
         return [html.Div("No reviewer submissions for this source yet.",
                          style={"color": "#777", "fontStyle": "italic",
@@ -142,7 +165,7 @@ def build_aggregation_children(view: AggregationView) -> list:
     if view.robustness_rows:
         children.append(_section_title("Robustness decisions (Final = majority of "
                                        "reviewer votes + current; ties → current)"))
-        children.append(_robustness_table(view))
+        children.append(_robustness_table(view, draft))
     else:
         children.append(html.Div("No robustness suggestions.",
                                  style={"color": "#888", "fontSize": "0.82em",
@@ -151,7 +174,7 @@ def build_aggregation_children(view: AggregationView) -> list:
     if view.edit_rows:
         children.append(_section_title("Cross-ID / use-in-fit edits "
                                        "(check to accept)"))
-        children.append(_edits_table(view))
+        children.append(_edits_table(view, draft))
     else:
         children.append(html.Div("No cross-ID / use-in-fit edits suggested.",
                                  style={"color": "#888", "fontSize": "0.82em",

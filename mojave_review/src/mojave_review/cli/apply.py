@@ -480,6 +480,7 @@ def _apply_stage3_meta(
     (app-rendered) ledger entry — with ``{{BACKUP_REF}}`` resolved to this run's
     backup — and set the notes Status. Pure file ops; needs no production code."""
     import json as _json
+    from ..recommendations.stage3_draft import delete_drafts
     from ..recommendations.store import archive_considered_submissions
     from ..notes import (notes_dir_for, read_note, write_note,
                          append_ledger, set_status, scaffold)
@@ -499,8 +500,14 @@ def _apply_stage3_meta(
     if status:
         md = set_status(md, status)
     write_note(notes_dir, source_name, md)
+    # This is the commit point of the cut-n-paste path, so it is also where
+    # the admins' in-progress aggregation drafts stop being in progress.
+    # Clearing them here (rather than when the app generated the command)
+    # means an admin who never ran the command keeps their work.
+    dropped = delete_drafts(recommendations_dir, source_name)
     print(f"Stage 3: archived {len(slugs)} considered submission(s), "
-          f"wrote ledger + status.")
+          f"wrote ledger + status"
+          + (f", cleared {len(dropped)} aggregation draft(s)." if dropped else "."))
 
 
 def main(argv: list[str] | None = None) -> int:

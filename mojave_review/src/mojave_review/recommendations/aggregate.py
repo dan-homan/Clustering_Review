@@ -131,11 +131,21 @@ class AggregationView:
 
     def store_payload(self) -> dict[str, Any]:
         """Minimal JSON for the dcc.Store the compose step reads back: the
-        per-key edit dicts and their apply order."""
+        per-key edit dicts and their apply order, plus each robustness row's
+        computed default.
+
+        ``rob_defaults`` exists for the draft autosave: it records only the
+        picks that DIFFER from what a freshly built panel renders, so merely
+        opening a source doesn't write a draft file full of defaults (and
+        ``Stage3Draft.is_empty`` stays a meaningful "nothing to keep")."""
         return {
             "source": self.source,
             "edits": {row.key: row.edit for row in self.edit_rows},
             "edit_order": [row.key for row in self.edit_rows],
+            "rob_defaults": {
+                str(row.cid): ("robust" if row.default_final else "non-robust")
+                for row in self.robustness_rows
+            },
         }
 
 

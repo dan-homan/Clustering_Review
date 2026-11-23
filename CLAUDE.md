@@ -57,7 +57,8 @@ Clustering_Review/
         │   ├── schema.py        # dataclasses for the JSON shape
         │   ├── store.py         # read/write/list reviewer JSON files
         │   ├── apply.py         # apply a Recommendation to a cluster_df
-        │   └── aggregate.py     # Stage-3 reconciliation (pure logic, tested)
+        │   ├── aggregate.py     # Stage-3 reconciliation (pure logic, tested)
+        │   └── stage3_draft.py  # admin's in-progress Stage-3 picks (autosaved)
         ├── assets/              # Dash auto-loads .js/.css (resizable, keyboard, etc.)
         └── ui/
             ├── layout.py        # header + body + recommendations panel
@@ -635,6 +636,24 @@ model.
   comments; proposers listed). **Accept** checkbox (default off) + Reason.
   Ordered change_clusterID-before-use_in_fit.
 - **Reviewer comments** — read-only context.
+- **Drafts — the panel's decisions autosave and survive everything.** Rows are
+  rebuilt from scratch on source change / ↻ Reload / new submission, so the
+  picks are persisted to `<recs>/<source>/stage3/draft_<admin-slug>.json`
+  (`recommendations/stage3_draft.py`) and restored by `_build_agg_panel` →
+  `build_aggregation_children(view, draft)`. Covers Final picks + reasons,
+  Accept checkboxes + reasons, and the 📝 dated-note box; NOT the Preview
+  checkbox. Dropdowns/checkboxes save immediately, free text on `n_blur`.
+  Only picks DIFFERING from the computed default are stored — `store_payload()`
+  publishes `rob_defaults` for exactly this — so opening a source leaves no
+  file, and an empty draft deletes itself. One file per admin. Stale keys (a
+  withdrawn vote, a re-keyed edit) are ignored on render; a data change never
+  invalidates a draft. **Cleared only when the round concludes**: the in-app
+  no-change finalize, and `mojave-apply --stage3-meta`
+  (`cli/apply._apply_stage3_meta`) — the cut-n-paste path clears at the
+  *commit*, not at command generation, so an admin who never runs it keeps
+  their work. The 📝 box's draft also beats `pending_notes_seed`; **↻ Reseed
+  from submissions** is the explicit way back to generated text. Reviewer
+  request 2026-11-23. See `docs/review_workflow.md` § Stage-3 drafts.
 - **Preview** — `_compose_agg` → one `Recommendation` (`compose_aggregated`);
   while **Preview aggregated** is ticked, published to
   `dcc.Store(id="agg-preview-rec")`, which `_resolve_df_for_plot` prefers over
