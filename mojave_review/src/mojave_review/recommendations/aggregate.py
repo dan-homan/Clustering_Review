@@ -69,6 +69,40 @@ def _efmt(epoch: float | None) -> str:
     return "" if epoch is None else f"{float(epoch):.4f}"
 
 
+def _as_int(v: Any, default: int = -1) -> int:
+    try:
+        return int(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def edit_display_key(row: "EditRow") -> tuple:
+    """Sort key for the decision table: **reviewer (alphabetical), target ID,
+    current ID**, with ``change_clusterID`` still above ``set_use_in_fit``.
+
+    Reviewer-major is what makes the table scannable — the admin reads one
+    reviewer's suggestions as a block, against that reviewer's comments — and
+    target-before-current groups every feature being merged INTO the same
+    cluster together, which is the question actually being decided ("does
+    everything these reviewers want folded into cluster 1 belong there?").
+    Reviewer decision 2026-11-29.
+
+    A deduped row proposed by several reviewers sorts under the alphabetically
+    first of them (``proposers`` is kept sorted for exactly this). ``set_
+    use_in_fit`` rows have no from/to pair, so they order by reviewer, cluster,
+    then epoch — the analogous reading.
+
+    This is DISPLAY order only. See ``AggregationView.edit_apply_order`` for
+    why it must not be the apply order.
+    """
+    who = (row.proposers[0] if row.proposers else "").lower()
+    e = row.edit
+    if row.op == "change_clusterID":
+        return (0, who, _as_int(e.get("to_id")), _as_int(e.get("from_id")),
+                _efmt(e.get("epoch")), row.key)
+    return (1, who, _as_int(e.get("clusterID")), _efmt(e.get("epoch")), row.key)
+
+
 def describe_edit(e: Edit) -> str:
     """A short human-readable label for the decision table."""
     if e.op == "change_clusterID":
@@ -100,7 +134,7 @@ class EditRow:
     key: str
     description: str
     op: str
-    proposers: list[str]
+    proposers: list[str]            # alphabetical; [0] is the row's sort reviewer
     edit: dict[str, Any]            # representative edit (asdict form, comment dropped)
 
 
@@ -123,8 +157,18 @@ class AggregationView:
     submissions: list[tuple[str, str]]      # (reviewer, when)
     reviewers: list[str]
     robustness_rows: list[RobustnessRow]
-    edit_rows: list[EditRow]
+    edit_rows: list[EditRow]           # DISPLAY order (see edit_display_key)
     comments: list[ReviewerComments]
+    # APPLY order — deliberately NOT the display order. change_clusterID edits
+    # chain: a reviewer who proposes 36→24 and then 24→1 means "fold 36 into
+    # 24, then all of that into 1", and applying those two in the other order
+    # leaves a cluster 24 behind. apply_recommendation walks rec.edits strictly
+    # in sequence, so the apply order has to stay the order the edits were
+    # SUBMITTED in (first-seen, change_clusterID before set_use_in_fit), which
+    # keeps each reviewer's chain contiguous and in their intended sequence.
+    # Re-sorting the table for readability must not silently change what the
+    # apply produces — hence two orderings.
+    edit_apply_order: list[str] = field(default_factory=list)
 
     def is_empty(self) -> bool:
         return not self.submissions
@@ -141,7 +185,9 @@ class AggregationView:
         return {
             "source": self.source,
             "edits": {row.key: row.edit for row in self.edit_rows},
-            "edit_order": [row.key for row in self.edit_rows],
+            # apply order, not the table's row order (see edit_apply_order)
+            "edit_order": (self.edit_apply_order
+                           or [row.key for row in self.edit_rows]),
             "rob_defaults": {
                 str(row.cid): ("robust" if row.default_final else "non-robust")
                 for row in self.robustness_rows
@@ -219,10 +265,14 @@ def build_aggregation_view(
             elif who not in edit_map[k].proposers:
                 edit_map[k].proposers.append(who)
 
-    def _order(k: str) -> tuple[int, int]:
+    for row in edit_map.values():
+        row.proposers.sort(key=str.lower)
+
+    def _apply_order(k: str) -> tuple[int, int]:
         return (0 if edit_map[k].op == "change_clusterID" else 1, seen_order.index(k))
 
-    edit_rows = [edit_map[k] for k in sorted(edit_map, key=_order)]
+    edit_apply_order = sorted(edit_map, key=_apply_order)
+    edit_rows = sorted(edit_map.values(), key=edit_display_key)
 
     # --- read-only reviewer comments ---------------------------------------
     comments: list[ReviewerComments] = []
@@ -248,6 +298,7 @@ def build_aggregation_view(
     return AggregationView(
         source=source, submissions=submissions, reviewers=reviewers,
         robustness_rows=robustness_rows, edit_rows=edit_rows, comments=comments,
+        edit_apply_order=edit_apply_order,
     )
 
 

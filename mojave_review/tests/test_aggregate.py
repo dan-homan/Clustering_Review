@@ -233,3 +233,132 @@ def test_stage3_ledger_entry_run_index():
     )
     assert md.startswith("### 2026-06-12 — Stage 3 reconciliation (run 3, "
                          "applied by homand) — backup_009")
+
+
+# ---------------------------------------------------------------------------
+# edit table ordering: reviewer (alphabetical), target ID, current ID
+# ---------------------------------------------------------------------------
+
+def _reid(from_id, to_id, epoch=None):
+    if epoch is None:
+        return Edit(op="change_clusterID", scope="all_epochs",
+                    from_id=from_id, to_id=to_id)
+    return Edit(op="change_clusterID", scope="single", epoch=epoch,
+                from_id=from_id, to_id=to_id)
+
+
+def _view_for(**by_reviewer):
+    recs = [Recommendation(source="src", model="current", reviewer=rv, edits=eds)
+            for rv, eds in by_reviewer.items()]
+    return build_aggregation_view("src", recs, _current_df())
+
+
+def _rows(view):
+    return [(r.proposers[0], r.edit.get("from_id"), r.edit.get("to_id"))
+            for r in view.edit_rows]
+
+
+def test_edit_rows_sort_by_reviewer_then_target_then_current():
+    view = _view_for(
+        zoe=[_reid(9, 2), _reid(4, 1)],
+        alice=[_reid(8, 5), _reid(3, 2), _reid(7, 2)],
+    )
+    assert _rows(view) == [
+        ("alice", 3, 2),   # alice first; within alice, target 2 before 5
+        ("alice", 7, 2),   # same target -> current ascending
+        ("alice", 8, 5),
+        ("zoe", 4, 1),     # then zoe, target 1 before 2
+        ("zoe", 9, 2),
+    ]
+
+
+def test_use_in_fit_rows_stay_below_the_reid_rows():
+    uif = Edit(op="set_use_in_fit", scope="single", epoch=2001.0,
+               clusterID=3, value=False)
+    view = _view_for(zoe=[uif], alice=[_reid(9, 1)])
+    assert [r.op for r in view.edit_rows] == ["change_clusterID",
+                                              "set_use_in_fit"]
+
+
+def test_a_shared_edit_sorts_under_its_alphabetically_first_proposer():
+    # Deduped rows carry several proposers; the row can only live in one
+    # reviewer's block, so it lives in the first one alphabetically.
+    shared = _reid(9, 1)
+    view = _view_for(zoe=[shared], alice=[shared])
+    (row,) = view.edit_rows
+    assert row.proposers == ["alice", "zoe"]      # kept sorted for the sort key
+    assert _rows(view) == [("alice", 9, 1)]
+
+
+def test_proposers_are_alphabetical_regardless_of_submission_order():
+    shared = _reid(9, 1)
+    view = _view_for(zoe=[shared], bob=[shared], alice=[shared])
+    assert view.edit_rows[0].proposers == ["alice", "bob", "zoe"]
+
+
+def test_display_order_does_not_change_the_apply_order():
+    # The real hazard the display sort creates: change_clusterID edits CHAIN.
+    # "fold 36 into 24, then all of that into 1" must stay in that sequence —
+    # applying 24→1 first leaves a cluster 24 behind. apply_recommendation
+    # walks rec.edits strictly in order, so the apply order has to remain
+    # submission order no matter how the table is sorted.
+    # (Observed in production: mll on 2200+420u proposes 51→37 AND 37→51.)
+    chain = [_reid(36, 24), _reid(24, 1)]
+    view = _view_for(zoe=chain)
+
+    # display: target 1 before target 24, i.e. the REVERSE of the chain
+    assert _rows(view) == [("zoe", 24, 1), ("zoe", 36, 24)]
+    # apply: submission order, chain intact
+    by_key = {r.key: r for r in view.edit_rows}
+    assert [(by_key[k].edit["from_id"], by_key[k].edit["to_id"])
+            for k in view.edit_apply_order] == [(36, 24), (24, 1)]
+    assert view.store_payload()["edit_order"] == view.edit_apply_order
+
+
+def test_composed_rec_follows_the_apply_order_not_the_table():
+    chain = [_reid(36, 24), _reid(24, 1)]
+    view = _view_for(zoe=chain)
+    rec = compose_aggregated(
+        "src", "admin",
+        robustness_finals={}, robustness_reasons={},
+        accepted_edit_keys=[r.key for r in view.edit_rows],
+        edit_reasons={}, store_payload=view.store_payload(),
+    )
+    assert [(e.from_id, e.to_id) for e in rec.edits] == [(36, 24), (24, 1)]
+
+
+def _chain_df():
+    """Three clusters on DISJOINT epochs, so merging them all into 1 is clean
+    (overlapping epochs would trip the 999 park rule and obscure the point)."""
+    spans = {1: (2000.0, 2004.0), 24: (2005.0, 2009.0), 36: (2010.0, 2014.0)}
+    rows = [dict(clusterID=cid, epoch=lo + i, robust=True, use_in_fit=True)
+            for cid, (lo, hi) in spans.items() for i in range(5)]
+    return pd.DataFrame(rows)
+
+
+def test_chained_reid_applies_to_one_cluster():
+    # End-to-end proof of why the apply order matters. Both edits accepted:
+    # in submission order the chain collapses 36 and 24 into 1...
+    df = _chain_df()
+    view = build_aggregation_view(
+        "src",
+        [Recommendation(source="src", model="current", reviewer="zoe",
+                        edits=[_reid(36, 24), _reid(24, 1)])],
+        df)
+    rec = compose_aggregated(
+        "src", "admin", robustness_finals={}, robustness_reasons={},
+        accepted_edit_keys=[r.key for r in view.edit_rows],
+        edit_reasons={}, store_payload=view.store_payload())
+    assert sorted(apply_recommendation(df, rec).clusterID.unique()) == [1]
+
+
+def test_the_reversed_chain_really_does_produce_a_different_model():
+    # ...and in the table's (target-ascending) order it does NOT: 24 goes to 1
+    # first, then 36 lands on the now-empty 24 and stays there. This is the
+    # whole reason display order and apply order are kept separate.
+    df = _chain_df()
+    reversed_rec = Recommendation(
+        source="src", model="current", reviewer="admin",
+        edits=[_reid(24, 1), _reid(36, 24)])
+    assert sorted(apply_recommendation(df, reversed_rec).clusterID.unique()) \
+        == [1, 24]

@@ -157,6 +157,8 @@ Cross-ID / use-in-fit:
   Decisions **autosave** to `stage3/draft_<admin-slug>.json`, so reconciling a
   source can be interrupted — switch models to compare, move to another source,
   close the app — and picked up where it was left. See "Stage-3 drafts" below.
+  The cross-ID table reads **by reviewer, then target ID, then current ID**;
+  what it applies is a different order — see "Edit ordering" below.
 
 ## Stage-2 procedure (builder)
 
@@ -237,6 +239,33 @@ subprocess fails, nothing else is changed (it is fail-safe before any
 destructive write); the failure output is surfaced in the panel.
 
 4. The **Stage-3 drafts are cleared** — see below.
+
+## Edit ordering: the table's order is not the apply order
+
+The cross-ID / use-in-fit table sorts for *reading*: `change_clusterID` rows
+above `set_use_in_fit`, then **reviewer (alphabetical) → target ID → current
+ID** (`aggregate.edit_display_key`). One reviewer's suggestions form a block —
+scannable against that reviewer's comments — and within it everything being
+folded into the same cluster sits together, which is the question actually
+being decided. Deduped rows (several reviewers proposing the same edit) sort
+under the alphabetically first proposer. `set_use_in_fit` rows have no from/to
+pair, so they read reviewer → cluster → epoch.
+
+What gets **applied** is a different list: `AggregationView.edit_apply_order`,
+published as the store payload's `edit_order` and consumed by
+`compose_aggregated`. It stays **first-seen (submission) order**, because
+`change_clusterID` edits chain. A reviewer proposing `36 → 24` and then
+`24 → 1` means "fold 36 into 24, then all of that into 1"; applying those two
+in the other order folds 24 into 1 first and then parks 36 on the now-empty 24,
+leaving a cluster the reviewer meant to dissolve. `apply_recommendation` walks
+`rec.edits` strictly in sequence, so submission order is what keeps each
+reviewer's chain contiguous and in their intended sequence.
+
+This is not hypothetical — `mll` on `2200+420u` proposes `51 → 37` *and*
+`37 → 51` *and* `51 → 62`. Re-sorting the table for readability must never
+change what Apply produces, so the two orderings are kept apart and the panel
+says so under the table's heading. The ledger entry narrates the display order:
+it is a record of decisions, not an apply script.
 
 ## Stage-3 drafts (`stage3/draft_<admin-slug>.json`)
 

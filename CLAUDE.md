@@ -634,7 +634,33 @@ model.
   votes + current model as one equal vote; tie → current). Optional Reason.
 - **Cross-ID / use-in-fit edits** — row per *unique* edit (dedupe excludes
   comments; proposers listed). **Accept** checkbox (default off) + Reason.
-  Ordered change_clusterID-before-use_in_fit.
+  **DISPLAY order ≠ APPLY order — they are two separate orderings, don't
+  collapse them.**
+  - *Display* (`aggregate.edit_display_key`, what the table shows):
+    change_clusterID above set_use_in_fit, then **reviewer (alphabetical) →
+    target ID (`to_id`) → current ID (`from_id`)**, then epoch, then key.
+    Reviewer-major makes the table scannable as one block per reviewer (read
+    against that reviewer's comments); target-before-current groups everything
+    being folded INTO one cluster, which is the question being decided.
+    `set_use_in_fit` rows have no from/to pair → reviewer → clusterID → epoch.
+    A deduped row sorts under its **alphabetically first** proposer
+    (`EditRow.proposers` is kept sorted for exactly that). `ui/aggregation.
+    _edits_table` leads with **Proposed by** (the primary sort), prints the
+    name only on the first row of each block, and rules the row above a new
+    block. Reviewer request 2026-11-29.
+  - *Apply* (`AggregationView.edit_apply_order`, published as the store
+    payload's `edit_order`): **first-seen (submission) order**,
+    change_clusterID before set_use_in_fit — unchanged from before the display
+    sort existed. `apply.apply_recommendation_with_history` walks `rec.edits`
+    **strictly in sequence** and change_clusterID edits **chain**: `36→24`
+    then `24→1` means "fold 36 into 24, then all of that into 1", while the
+    reverse order leaves a cluster 24 behind. Submission order keeps each
+    reviewer's chain contiguous and in their intended sequence. Real case:
+    `mll` on `2200+420u` proposes `51→37` AND `37→51` AND `51→62`. Pinned by
+    `tests/test_aggregate.py::test_display_order_does_not_change_the_apply_
+    order` + `test_the_reversed_chain_really_does_produce_a_different_model`.
+    The ledger (`stage3_ledger_entry`) narrates `edit_rows`, i.e. display
+    order — it's a list of decisions, not an apply script.
 - **Reviewer comments** — read-only context.
 - **Drafts — the panel's decisions autosave and survive everything.** Rows are
   rebuilt from scratch on source change / ↻ Reload / new submission, so the

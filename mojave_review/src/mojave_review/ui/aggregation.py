@@ -83,14 +83,27 @@ def _robustness_table(view: AggregationView, draft: Stage3Draft) -> html.Table:
 
 
 def _edits_table(view: AggregationView, draft: Stage3Draft) -> html.Table:
-    head = [html.Th("Suggested edit", style=_TH), html.Th("Proposed by", style=_TH),
+    # Rows arrive in edit_display_key order: reviewer, target ID, current ID.
+    # "Proposed by" leads because it is the primary sort — a reviewer's
+    # suggestions read as one block, and repeating their name down every row of
+    # that block is noise, so only the first row of each block prints it.
+    head = [html.Th("Proposed by", style=_TH), html.Th("Suggested edit", style=_TH),
             html.Th("Accept", style=_TH), html.Th("Reason (optional)", style=_TH)]
     rows = []
     accepted = set(draft.accepted_edit_keys)
+    prev_who = None
     for e in view.edit_rows:
+        who = ", ".join(e.proposers)
+        first_of_block = who != prev_who
+        prev_who = who
+        # A rule above each new reviewer's block — on the Tr, so it spans the
+        # whole row rather than just the name cell. Not on the first row: the
+        # header already draws a line there.
         rows.append(html.Tr([
+            html.Td(who if first_of_block else "",
+                    style={**_TD, "color": "#555", "whiteSpace": "nowrap",
+                           "fontWeight": 600 if first_of_block else 400}),
             html.Td(e.description, style={**_TD, "fontFamily": "ui-monospace, monospace"}),
-            html.Td(", ".join(e.proposers), style={**_TD, "color": "#555"}),
             html.Td(dcc.Checklist(
                 id={"type": "agg-edit-accept", "key": e.key},
                 options=[{"label": "", "value": "y"}],
@@ -103,7 +116,8 @@ def _edits_table(view: AggregationView, draft: Stage3Draft) -> html.Table:
                 placeholder="why…",
                 style=_REASON_STYLE,
             ), style={**_TD, "minWidth": "180px"}),
-        ]))
+        ], style=({"borderTop": "2px solid #ddd"}
+                  if first_of_block and rows else None)))
     return html.Table([html.Thead(html.Tr(head)), html.Tbody(rows)],
                       style={"borderCollapse": "collapse", "width": "100%"})
 
@@ -172,8 +186,15 @@ def build_aggregation_children(
                                         "margin": "0.3em 0"}))
 
     if view.edit_rows:
-        children.append(_section_title("Cross-ID / use-in-fit edits "
-                                       "(check to accept)"))
+        children.append(_section_title(
+            "Cross-ID / use-in-fit edits (check to accept) — by reviewer, "
+            "then target ID, then current ID"))
+        children.append(html.Div(
+            "Applied in submission order, not row order: a reviewer's "
+            "re-IDs can chain (36 → 24, then 24 → 1), so re-sorting the "
+            "table never changes what Apply produces.",
+            style={"fontSize": "0.75em", "color": "#888",
+                   "margin": "0 0 0.3em"}))
         children.append(_edits_table(view, draft))
     else:
         children.append(html.Div("No cross-ID / use-in-fit edits suggested.",
