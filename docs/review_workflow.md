@@ -75,7 +75,7 @@ Robustness:
 - cl 2 → Non-robust ✓ (changed from Robust) — supported by alice, bob; reason: …
 - cl 3 → Robust — (kept) — alice suggested Non-robust ✗; reason: …
 
-Cross-ID / use-in-fit:
+Cross-ID / use-in-fit (in applied sequence):
 - Re-ID 4 → 2 (all epochs) ✓ accepted (alice, bob) — reason: …
 - use_in_fit=False — whole epoch 2003.10 ✗ not applied (alice)
 <!-- ledger:end -->
@@ -264,8 +264,10 @@ reviewer's chain contiguous and in their intended sequence.
 This is not hypothetical — `mll` on `2200+420u` proposes `51 → 37` *and*
 `37 → 51` *and* `51 → 62`. Re-sorting the table for readability must never
 change what Apply produces, so the two orderings are kept apart and the panel
-says so under the table's heading. The ledger entry narrates the display order:
-it is a record of decisions, not an apply script.
+says so under the table's heading. The ledger entry narrates the **apply**
+order (`AggregationView.edit_rows_in_apply_order`), since it records what the
+run did and a chain is only readable in the sequence it executed; not-accepted
+rows are in no apply sequence and keep their submission position.
 
 ## Stage-3 drafts (`stage3/draft_<admin-slug>.json`)
 

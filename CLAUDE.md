@@ -659,8 +659,14 @@ model.
     `mll` on `2200+420u` proposes `51→37` AND `37→51` AND `51→62`. Pinned by
     `tests/test_aggregate.py::test_display_order_does_not_change_the_apply_
     order` + `test_the_reversed_chain_really_does_produce_a_different_model`.
-    The ledger (`stage3_ledger_entry`) narrates `edit_rows`, i.e. display
-    order — it's a list of decisions, not an apply script.
+    The ledger (`stage3_ledger_entry`) narrates
+    `view.edit_rows_in_apply_order()` under the heading `Cross-ID /
+    use-in-fit (in applied sequence):` — it records what the run DID, and a
+    chain only reads correctly in the order it executed. Rejected rows are in
+    no apply sequence, so they keep their first-seen position. The helper
+    falls back to `edit_rows` when `edit_apply_order` is empty (hand-built
+    view) rather than dropping edits from the one record that must be
+    complete.
 - **Reviewer comments** — read-only context.
 - **Drafts — the panel's decisions autosave and survive everything.** Rows are
   rebuilt from scratch on source change / ↻ Reload / new submission, so the

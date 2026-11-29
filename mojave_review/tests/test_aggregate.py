@@ -6,7 +6,7 @@ import pandas as pd
 
 from mojave_review.recommendations.aggregate import (
     AggregationView, build_aggregation_view, compose_aggregated,
-    default_final_robust, describe_edit, edit_key,
+    default_final_robust, describe_edit, edit_key, stage3_ledger_entry,
 )
 from mojave_review.recommendations.apply import apply_recommendation
 from mojave_review.recommendations.schema import (
@@ -362,3 +362,43 @@ def test_the_reversed_chain_really_does_produce_a_different_model():
         edits=[_reid(24, 1), _reid(36, 24)])
     assert sorted(apply_recommendation(df, reversed_rec).clusterID.unique()) \
         == [1, 24]
+
+
+def test_the_ledger_narrates_edits_in_apply_order():
+    # The entry records what the run DID, so a chain has to read in the order
+    # it executed — not in the table's reviewer/target sort, which for this
+    # chain is exactly reversed.
+    view = _view_for(zoe=[_reid(36, 24), _reid(24, 1)])
+    keys = [r.key for r in view.edit_rows]
+
+    entry = stage3_ledger_entry(
+        view, finals={}, rob_reasons={}, accepted_keys=keys, edit_reasons={},
+        applied_by="admin", date="2026-11-29", backup_ref="backups/backup_007")
+
+    body = entry.split("Cross-ID / use-in-fit", 1)[1]
+    assert body.index("Re-ID 36 → 24") < body.index("Re-ID 24 → 1")
+    # ...while the table still reads target-ascending
+    assert [r.description for r in view.edit_rows] == [
+        "Re-ID 24 → 1 (all epochs)", "Re-ID 36 → 24 (all epochs)"]
+
+
+def test_the_ledger_lists_rejected_edits_too():
+    # Not-accepted rows are in no apply sequence; they must still appear.
+    view = _view_for(zoe=[_reid(36, 24), _reid(24, 1)])
+    entry = stage3_ledger_entry(
+        view, finals={}, rob_reasons={}, accepted_keys=[], edit_reasons={},
+        applied_by="admin", date="2026-11-29", backup_ref="none")
+    assert entry.count("✗ not applied") == 2
+
+
+def test_apply_order_rows_survive_a_hand_built_view():
+    # edit_apply_order defaults to empty (dataclass default), e.g. a view
+    # assembled in a test or an older pickle — fall back to the row order
+    # rather than dropping every edit from the ledger.
+    view = _view_for(zoe=[_reid(36, 24), _reid(24, 1)])
+    bare = AggregationView(
+        source=view.source, submissions=view.submissions,
+        reviewers=view.reviewers, robustness_rows=[],
+        edit_rows=view.edit_rows, comments=[])
+    assert bare.edit_rows_in_apply_order() == view.edit_rows
+    assert bare.store_payload()["edit_order"] == [r.key for r in view.edit_rows]

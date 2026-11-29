@@ -173,6 +173,25 @@ class AggregationView:
     def is_empty(self) -> bool:
         return not self.submissions
 
+    def edit_rows_in_apply_order(self) -> list[EditRow]:
+        """``edit_rows`` re-ordered to the sequence Apply actually walks.
+
+        The ledger uses this rather than the table's order: it records what a
+        run DID, and a chain only makes sense read in the order it executed
+        (``36 → 24`` before ``24 → 1``). Rows that were not accepted aren't in
+        the apply sequence at all — they keep their first-seen position, which
+        is the same submission order the rest of the list is in.
+        """
+        if not self.edit_apply_order:
+            return list(self.edit_rows)
+        by_key = {r.key: r for r in self.edit_rows}
+        ordered = [by_key[k] for k in self.edit_apply_order if k in by_key]
+        seen = {r.key for r in ordered}
+        # Belt-and-braces: a row missing from edit_apply_order would otherwise
+        # vanish from the ledger, which is the one place that must be complete.
+        ordered += [r for r in self.edit_rows if r.key not in seen]
+        return ordered
+
     def store_payload(self) -> dict[str, Any]:
         """Minimal JSON for the dcc.Store the compose step reads back: the
         per-key edit dicts and their apply order, plus each robustness row's
@@ -459,8 +478,11 @@ def stage3_ledger_entry(
 
     if view.edit_rows:
         lines.append("")
-        lines.append("Cross-ID / use-in-fit:")
-        for e in view.edit_rows:
+        # Apply order, NOT the panel table's reviewer/target sort: this entry
+        # is the record of what the run did, and a chained re-ID is only
+        # readable in the sequence it executed.
+        lines.append("Cross-ID / use-in-fit (in applied sequence):")
+        for e in view.edit_rows_in_apply_order():
             acc = e.key in accepted
             mark = "✓ accepted" if acc else "✗ not applied"
             reason = (edit_reasons.get(e.key) or "").strip()
