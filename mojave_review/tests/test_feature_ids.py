@@ -124,6 +124,22 @@ def test_every_view_relabels_its_legend(view):
     assert legend(feature) <= {"-1", "0", "1", "4", "200"}, legend(feature)
 
 
+def test_legend_title_follows_the_numbering():
+    # A reader must never see "Feature 3" listed under a "Cluster" heading.
+    df = _df(True)
+    assert build_summary_figure(
+        df, view="Position").layout.legend.title.text == "Cluster"
+    assert build_summary_figure(
+        df, view="Position",
+        labels=cluster_labels_for(df, True)).layout.legend.title.text == "Feature"
+
+
+def test_legend_title_matches_the_hover_noun():
+    labels = cluster_labels_for(_df(True), True)
+    assert labels.legend_title.lower() == labels.noun
+    assert CLUSTER_LABELS.legend_title == "Cluster"
+
+
 def test_hover_noun_changes_with_the_mode():
     df = _df(True)
     cluster = build_summary_figure(df, view="Position")

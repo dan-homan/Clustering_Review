@@ -837,7 +837,7 @@ def build_summary_figure(
         template="plotly_white",
         height=720,
         margin={"l": 60, "r": 20, "t": 36, "b": 50},
-        legend={"title": "Cluster", "tracegroupgap": 4},
+        legend={"title": labels.legend_title, "tracegroupgap": 4},
         dragmode="zoom",
     )
 

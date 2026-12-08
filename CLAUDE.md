@@ -493,7 +493,10 @@ screen and NOTHING else.
   summary panes' legend + hover, the Kinematics speed scatter, the overlay's
   black number + its hover.
 - **Label format**: bare numbers; the mode is stated **once per figure** in the
-  source badge (`0003-066u  ·  feature IDs`), not prefixed onto every label.
+  source badge (`0003-066u  ·  feature IDs`), not prefixed onto every label —
+  and the symbol legend's heading follows the numbering
+  (`ClusterLabels.legend_title` → `Cluster` / `Feature`), so a reader never
+  sees "Feature 3" listed under "Cluster".
 - **Default = feature IDs only when `source_phase == "final"`**
   (`feature_ids_default_on`). While a review is live the default stays
   clusterID — the numbering every recommendation is written in. NB all 483

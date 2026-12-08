@@ -85,6 +85,13 @@ class ClusterLabels:
             return str(c)
         return self.mapping.get(c, str(c))
 
+    @property
+    def legend_title(self) -> str:
+        """Title-cased ``noun`` for the symbol legend's heading. Same word as
+        the hover line, so a reader never sees "Feature 3" listed under
+        "Cluster"."""
+        return self.noun.capitalize()
+
     def badge_suffix(self) -> str:
         """What to append to a figure's source badge, so the numbering in
         force is stated once per figure instead of prefixed onto every label."""
