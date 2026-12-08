@@ -4,6 +4,48 @@ Changes are grouped by feature area, newest first.
 
 ---
 
+## 2026-12-08 — A finalized source is closed to reviewer recommendations
+
+Found by inspection of the production `recommendations/` tree: 54 live
+submissions sitting in `submitted/`, 49 of them on sources whose Stage 3 had
+already been applied.
+
+Nothing could ever act on those 49. A Stage-3 apply archives that round's
+`submitted/*.json` into `considered/<date>/`, so anything arriving afterwards
+just sits there — while inflating the picker's `[final − M]` badge and offering
+`Rec: <slug>` models on a closed source. Their provenance was mixed: reviewers
+who hadn't realised a source was finalized, telecon notes recorded afterwards,
+3 wholly empty (accidental) submits, and 18 re-submits by a reviewer that very
+round had already considered (a browser left open across the apply).
+
+- `store.LOCKED_PHASES` now includes `final` alongside `stage1` / `stage2`, so
+  `recommendations_locked` covers it and the three existing call sites — panel
+  style, `_autosave`, `_do_submit` — enforce it with no new wiring. `--admin`
+  bypasses, as before: reopening a finalized source is the admin's call.
+- Submit / Reset are hidden on a locked source rather than offered and refused.
+- New `store.lock_reason` is rendered inside the dimmed panel. Previously only
+  the feature-ID lock gave a reason; a panel that greys out silently reads as a
+  bug, and with 483 of 485 sources `final` a reviewer now meets this routinely.
+  The feature-ID note still wins when both apply — it's the one they can clear.
+- The refusal is server-side in both writers (`pointer-events:none` only stops
+  a mouse). Verified with a forged non-admin POST carrying a real comment
+  against a finalized source: nothing written.
+- The 49 files were moved to `<source>/late_submissions/`, a folder nothing in
+  the app reads (the model dropdown reads only `submitted/`;
+  `mojave-review-audit-notes` only `submitted|considered|applied`). They are
+  deliberately **not** folded into `notes/<source>.md` — a suggestion nobody
+  acted on would confuse the decision record. Manifest, with each file's
+  category and the reviewer/date: `recommendations/_admin/late_submissions_2026-12-08.txt`.
+- `1504+377u` and `2023+335u` were left untouched. They hold the other 5
+  submissions and look like late arrivals, but they were dropped from the
+  sample, so their Stage 3 never happened; they have no `Results/` folder and
+  never reach the picker. Their submissions stand as their own record.
+
+Reviewer decisions throughout (2026-12-08). Pinned by
+`tests/test_finalized_lock.py`.
+
+---
+
 ## 2026-11-15 — Fix: the new sync guard swallowed ssh's password prompt
 
 Reported within minutes of shipping the project-aware sync: the script printed

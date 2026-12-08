@@ -554,7 +554,8 @@ screen and NOTHING else.
 
 Per-(source, model, reviewer) JSON at
 `<recommendations-dir>/<source>/<model>/<reviewer-slug>.json`. The app NEVER
-modifies `Results/`. Full schema in `recommendations/schema.py`:
+modifies `Results/`. A source whose Stage 3 is done is **closed** — see the
+`final`-lock gotcha. Full schema in `recommendations/schema.py`:
 
 ```jsonc
 {
@@ -1339,6 +1340,18 @@ auto-discovered otherwise). For Drive data: use Google Drive for Desktop and poi
   need the hash (from `app.callback_map`); browsers route automatically.
 - **Recommendations against non-`current` models are not permitted** (backups /
   other-reviewer views are read-only; panel locks, autosave skips).
+- **A `final` source is LOCKED for reviewers, like `stage1`/`stage2`**
+  (`store.LOCKED_PHASES`; `--admin` bypasses). Stage 3 applied = closed, and
+  reopening is the admin's call. Enforced server-side in `_do_submit` AND
+  `_autosave` — not even a private draft — with the Submit/Reset buttons hidden
+  and `store.lock_reason` shown inside the dimmed panel (a greyed panel with no
+  reason reads as a bug). Unenforced until 2026-12-08, by which point 49
+  submissions had piled up on 42 finalized sources, none of which any Stage-3
+  round could see (applying archives that round's `submitted/` into
+  `considered/`). They were retired to `<source>/late_submissions/` — a folder
+  NOTHING reads, deliberately not folded into `notes/` (a suggestion nobody
+  acted on confuses the decision record). NB 483 of 485 sources are `final`,
+  so the review page is now effectively read-only for reviewers sample-wide.
 - **`dcc.Dropdown` option labels must be `string | number`, never a component.**
   A component emits a dict → **React error #31**, which Dash's error boundary
   catches by **blanking the surrounding render pass** (so an unrelated panel

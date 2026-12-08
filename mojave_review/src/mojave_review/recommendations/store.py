@@ -325,17 +325,51 @@ def source_needs_discussion(recommendations_dir: Path, source: str) -> bool:
     return "needs discussion" in status
 
 
+#: Phases in which an ordinary reviewer may not record a recommendation.
+#:
+#: ``stage1`` / ``stage2`` — the baseline is still being built, so the source
+#: isn't open for reviewer recommendations yet.
+#:
+#: ``final`` — Stage 3 has been applied and the source is closed. A finalized
+#: source is not revisited unless there's a strong reason agreed beforehand, in
+#: which case the admin reopens it; a reviewer submitting against it produces a
+#: recommendation nothing will ever act on. 49 such late submissions
+#: accumulated on 42 sources before this was enforced (retired 2026-12-08 to
+#: ``<source>/late_submissions/``; see
+#: ``recommendations/_admin/late_submissions_<date>.txt``). Reviewer decision
+#: 2026-12-08.
+LOCKED_PHASES = ("stage1", "stage2", "final")
+
+
 def recommendations_locked(
     recommendations_dir: Path, source: str, *, admin: bool,
 ) -> bool:
     """True when reviewer recommendations should be blocked for this source.
 
-    Sources still in Stage 1 / Stage 2 are not open for recommendations, so
-    the panel is locked for ordinary reviewers. Admins (``--admin``) are never
-    locked — they need to drive Stage 2 / Stage 3."""
+    See ``LOCKED_PHASES``. Admins (``--admin``) are never locked — they need to
+    drive Stage 2 / Stage 3, and reopening a finalized source is their call."""
     if admin:
         return False
-    return source_phase(recommendations_dir, source) in ("stage1", "stage2")
+    return source_phase(recommendations_dir, source) in LOCKED_PHASES
+
+
+def lock_reason(
+    recommendations_dir: Path, source: str, *, admin: bool,
+) -> str:
+    """Why this source's panel is locked, for display inside it. Empty when
+    it isn't locked.
+
+    A dimmed panel must always say why: a reviewer who meets one silently
+    reads it as a bug (same reasoning as the feature-ID ``LOCK_NOTE``)."""
+    if not recommendations_locked(recommendations_dir, source, admin=admin):
+        return ""
+    phase = source_phase(recommendations_dir, source)
+    if phase == "final":
+        return ("🔒 This source is finalized — Stage 3 has been applied and it "
+                "is closed to new recommendations. Contact the admin if you "
+                "believe it needs to be reopened.")
+    return ("🔒 This source isn't open for recommendations yet — its Stage 2 "
+            "baseline is still being built.")
 
 
 def source_badge(recommendations_dir: Path, source: str) -> str:

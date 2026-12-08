@@ -38,12 +38,46 @@ recommendations/<source>/
                                         here as <date>__aggregated.json
   considered/<YYYY-MM-DD>/<slug>.json ← the reviewer submissions folded into a Stage-3
                                         reconciliation, moved out of submitted/ on apply
+  late_submissions/<slug>.json        ← record only: submitted against an ALREADY
+                                        finalized source, so never acted on. Nothing
+                                        in the app reads this folder
 Results/<source>_<emin>-<emax>/
   history.txt                         ← terse machine log (existing)
 ```
 
 `<source>` here is the bare designation (e.g. `0003-066u`), matching the
 recommendations tree.
+
+## A finalized source is closed to reviewer recommendations
+
+Once Stage 3 is applied the source is done. It is not revisited unless there is
+a strong reason agreed beforehand, and reopening it is the admin's call — so for
+an ordinary reviewer `final` is a **locked** phase, exactly like the `stage1` /
+`stage2` phases where the baseline is still being built
+(`store.LOCKED_PHASES`). The panel greys out with a reason, the Submit / Reset
+buttons are hidden, and `_do_submit` / `_autosave` refuse the write server-side
+so a stale client can't persist one either. `--admin` is never locked.
+
+**Why it's enforced.** It wasn't, until 2026-12-08, and 49 submissions
+accumulated on 42 finalized sources — each one a recommendation no Stage-3 round
+would ever see, because applying had already archived that round's
+`submitted/*.json` into `considered/`. They came from reviewers who didn't
+realise a source had been finalized, from telecon notes recorded afterwards, and
+from browsers still open on a source whose round had just been applied (18 of
+the 49 were a re-submit by a reviewer the very same round had already
+considered). They also inflated the picker's `[final − M]` badge and surfaced
+`Rec: <slug>` entries on closed sources.
+
+Those 49 were retired to `<source>/late_submissions/` (manifest:
+`recommendations/_admin/late_submissions_2026-12-08.txt`), deliberately **not**
+folded into `notes/<source>.md`: a suggestion nobody acted on would confuse the
+decision record, which is the same reasoning as the core principle above.
+Reviewer decision 2026-12-08.
+
+Two sources (`1504+377u`, `2023+335u`) carry open submissions and are *not*
+finalized — they were dropped from the sample, so their Stage 3 never happened.
+They have no `Results/` folder, so they never appear in the picker; their
+submissions stand as their own record and are left alone.
 
 ## `notes/<source>.md` template
 

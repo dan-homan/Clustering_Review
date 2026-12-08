@@ -31,7 +31,8 @@ from ..recommendations.schema import (
 from .numbering import LOCK_NOTE, feature_ids_active
 from ..recommendations.store import (
     delete_recommendation, delete_submission, is_submitted,
-    load_recommendation, load_recommendation_by_slug, recommendations_locked,
+    load_recommendation, load_recommendation_by_slug, lock_reason,
+    recommendations_locked,
     reviewer_slug, save_recommendation, save_submitted, submitted_at,
 )
 from .recommendations_panel import build_cluster_rows, build_epoch_rows
@@ -1040,6 +1041,15 @@ def register(
             return ("Submit Recommendation",
                     {**base_style, "display": "none"}, "",
                     {**reset_style, "display": "none"})
+        if recommendations_locked(recommendations_dir, source_name,
+                                  admin=admin):
+            # Not open for recommendations (Stage 1/2) or closed again
+            # (finalized). `_do_submit` refuses as well; hide the buttons so
+            # the reviewer isn't offered an action that can't happen. The
+            # panel itself states the reason (`_panel_readonly`).
+            return ("Submit Recommendation",
+                    {**base_style, "display": "none"}, "",
+                    {**reset_style, "display": "none"})
         when = submitted_at(recommendations_dir, source_name,
                             current_reviewer(reviewer))
         if when:
@@ -1231,7 +1241,9 @@ def register(
         if source_name is None:
             return no_update, no_update
         if recommendations_locked(recommendations_dir, source_name, admin=admin):
-            # Stage 1 / Stage 2 source, non-admin: not open for submission.
+            # Stage 1 / Stage 2 (not open yet) or finalized (closed again),
+            # non-admin: refuse. The button is hidden, but a stale client or a
+            # hand-rolled POST must not be able to write one either.
             return no_update, no_update
         bundle = load_bundle(source_folder, "current")
         # In token-auth mode, ``current_reviewer(reviewer)`` is the
@@ -1307,8 +1319,9 @@ def register(
     # ---- Recommendations panel read-only style ---------------------------
     # Lock the whole panel when:
     #   - the model isn't "current" (backup_* / rec:<slug> are view-only), or
-    #   - the source is still in Stage 1 / Stage 2 and we're not in --admin
-    #     mode (it isn't open for reviewer recommendations yet), or
+    #   - the source is closed to reviewer recommendations and we're not in
+    #     --admin mode: Stage 1 / Stage 2 (not open yet) or `final` (Stage 3
+    #     applied, so it's closed again — see `store.LOCKED_PHASES`), or
     #   - the plots are showing featureIDs. Every edit, vote and JSON key is a
     #     clusterID, and the feature relabelling doesn't preserve the reserved
     #     ids the app branches on, so a recommendation must never be written
@@ -1317,9 +1330,11 @@ def register(
     #     reviewer unticks "Show cluster IDs" to edit. Reviewer decision
     #     2026-12-07.
     #
-    # Only the feature-ID lock emits a reason: the other two are evident from
-    # the model picker / the source's stage, whereas a display toggle silently
-    # disabling the panel reads as a bug.
+    # A dimmed panel must say why, or it reads as a bug. The note states the
+    # most actionable reason: feature IDs first (the reviewer clears that one
+    # themselves), else the source's closed phase (a standing fact worth
+    # knowing even while viewing a backup). The model lock alone stays silent —
+    # it's evident from the model picker the reviewer just changed.
     @app.callback(
         Output("recommendations-panel", "style"),
         Output("numbering-lock-note", "children"),
@@ -1332,13 +1347,16 @@ def register(
                 "marginTop": "0.5em"}
         note = ""
         locked = bool(model_key and model_key != "current")
-        if feature_ids_active(numbering_val, source_folder, model_key):
+        feature_locked = feature_ids_active(
+            numbering_val, source_folder, model_key)
+        if feature_locked:
             locked, note = True, LOCK_NOTE
-        if not locked:
-            src = _source_name_from_folder(source_folder)
-            if src is not None and recommendations_locked(
-                recommendations_dir, src, admin=admin):
-                locked = True
+        src = _source_name_from_folder(source_folder)
+        if src is not None and recommendations_locked(
+            recommendations_dir, src, admin=admin):
+            locked = True
+            if not feature_locked:
+                note = lock_reason(recommendations_dir, src, admin=admin)
         if locked:
             return {**base, "opacity": 0.7, "pointerEvents": "none"}, note
         return base, note
@@ -1392,7 +1410,8 @@ def register(
         src_name = _source_name_from_folder(source_folder)
         if src_name is not None and recommendations_locked(
             recommendations_dir, src_name, admin=admin):
-            # Stage 1 / Stage 2 source, non-admin: panel is locked, never save.
+            # Stage 1 / Stage 2 or finalized source, non-admin: panel is
+            # locked, never save — not even a private draft.
             return no_update
         bundle = load_bundle(source_folder, model_key)
         rec = build_rec_from_ui_state(
