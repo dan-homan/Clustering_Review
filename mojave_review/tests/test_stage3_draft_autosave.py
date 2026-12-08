@@ -46,7 +46,13 @@ def _store(**rob_defaults):
             "rob_defaults": dict(rob_defaults)}
 
 
-def _call(fn, *, finals, accepts, reasons, edit_reasons, store):
+#: A source folder whose name parses back to SOURCE, and a model with no
+#: featureID column — so the feature-ID lock is inactive and the autosave runs.
+FOLDER = f"/data/Results/{SOURCE}_1994.00-2026.00"
+
+
+def _call(fn, *, finals, accepts, reasons, edit_reasons, store,
+          numbering=("cluster",)):
     """Invoke the decision autosave with one row per robustness final and a
     single edit row keyed 'k1'."""
     cids = sorted(store["rob_defaults"], key=int)
@@ -61,6 +67,7 @@ def _call(fn, *, finals, accepts, reasons, edit_reasons, store):
         [edit_reasons.get("k1", "")],
         [{"type": "agg-edit-reason", "key": "k1"}],
         store,
+        list(numbering), FOLDER, "current",
         outputs_list=_OUT,
     )
 
@@ -111,7 +118,8 @@ def test_no_source_in_the_view_store_writes_nothing(app_and_recs):
     # invent a draft (and must not raise).
     app, recs = app_and_recs
     out = _decision_cb(app)(
-        [], [], [], [], [], [], [], [], [], [], None, outputs_list=_OUT,
+        [], [], [], [], [], [], [], [], [], [], None,
+        ["cluster"], FOLDER, "current", outputs_list=_OUT,
     )
     # an empty response body == every output no_update
     assert out == '{"multi":true,"response":{}}'
@@ -124,8 +132,7 @@ def test_the_note_box_autosaves_separately(app_and_recs):
     app, recs = app_and_recs
     note_cb = [v for k, v in app.callback_map.items()
                if k.startswith("agg-draft-status.children@")][0]["callback"]
-    note_cb(1, "trimmed prose", f"/data/Results/{SOURCE}_1994.00-2026.00",
-            outputs_list=_OUT)
+    note_cb(1, "trimmed prose", FOLDER, outputs_list=_OUT)
 
     d = load_draft(recs, SOURCE, ADMIN)
     assert d.note_text == "trimmed prose"
@@ -136,8 +143,7 @@ def test_note_and_decisions_do_not_clobber_each_other(app_and_recs):
     app, recs = app_and_recs
     note_cb = [v for k, v in app.callback_map.items()
                if k.startswith("agg-draft-status.children@")][0]["callback"]
-    note_cb(1, "trimmed prose", f"/data/Results/{SOURCE}_1994.00-2026.00",
-            outputs_list=_OUT)
+    note_cb(1, "trimmed prose", FOLDER, outputs_list=_OUT)
     _call(_decision_cb(app), finals={"1": "non-robust"}, accepts=[[]],
           reasons={}, edit_reasons={}, store=_store(**{"1": "robust"}))
 
@@ -175,7 +181,7 @@ def test_reseeding_discards_the_drafted_prose(app_and_recs):
     # fires no blur — without clearing the draft the next visit would restore
     # the very text the admin just discarded.
     app, recs = app_and_recs
-    folder = f"/data/Results/{SOURCE}_1994.00-2026.00"
+    folder = FOLDER
     _note_save_cb(app)(1, "trimmed prose", folder, outputs_list=_OUT)
     assert load_draft(recs, SOURCE, ADMIN).note_text == "trimmed prose"
 
@@ -186,7 +192,7 @@ def test_reseeding_discards_the_drafted_prose(app_and_recs):
 
 def test_the_drafted_prose_survives_a_plain_source_visit(app_and_recs):
     app, recs = app_and_recs
-    folder = f"/data/Results/{SOURCE}_1994.00-2026.00"
+    folder = FOLDER
     _note_save_cb(app)(1, "trimmed prose", folder, outputs_list=_OUT)
 
     out = _seed(app, folder, triggered="source-picker.value")

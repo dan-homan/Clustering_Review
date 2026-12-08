@@ -13,6 +13,9 @@ import plotly.graph_objects as go
 from dash import ALL, Dash, Input, Output, State, ctx, html, no_update
 
 from ..auth.runtime import current_reviewer
+from ..data.feature_ids import (
+    cluster_labels_for, feature_ids_default_on, has_feature_ids,
+)
 from ..data.fits_cache import mojave_montage_url, split_source_band
 from ..data.loader import (
     _SOURCE_DIR_RE, SourceRef, clear_bundle_cache, list_models, load_bundle,
@@ -46,10 +49,22 @@ from ..recommendations.store import (
     load_recommendation, load_recommendation_by_slug, reviewer_slug, source_phase,
 )
 from . import recommendations_callbacks
+from .numbering import (
+    AGG_LOCK_NOTE, CLUSTER_MODE, feature_ids_active, model_has_feature_ids,
+    wants_cluster_ids,
+)
 from .aggregation import build_aggregation_children
 from .layout import build_source_options
 from .recommendations_callbacks import build_rec_from_ui_state
 from ..notes.render import _submitted_recs
+
+
+def _use_feature_ids(numbering_val) -> bool:
+    """Interpret the header checkbox. Whether the model actually HAS feature
+    IDs is settled downstream by ``cluster_labels_for``, which falls back to
+    the clusterID labelling on its own — so the figure builders need no
+    second branch."""
+    return not wants_cluster_ids(numbering_val)
 
 
 def _collect_decisions(final_ids, final_vals, rob_reason_ids, rob_reason_vals,
@@ -603,6 +618,35 @@ def register_callbacks(
             preview = rec.to_dict() if (on and not rec.is_empty()) else None
             return preview, summary
 
+        # ---- Stage 3 panel read-only while feature IDs are showing --------
+        # Same rule as the reviewer panel: the Final picks and Accept boxes are
+        # clusterID-keyed decisions, so they must not be made against numbers
+        # that aren't the ones being stored. A `final` source opens in
+        # feature-ID mode by default, so this is the normal state on exactly
+        # the sources Stage 3 runs on — hence the stated reason rather than a
+        # silently dimmed panel.
+        #
+        # The 📝 dated-note box below is deliberately NOT locked: it writes
+        # prose into notes/<source>.md, not a decision, and blocking
+        # note-keeping would be a surprising side effect of a display toggle.
+        @app.callback(
+            Output("agg-controls-row", "style"),
+            Output("agg-panel-body", "style"),
+            Output("agg-numbering-lock-note", "children"),
+            Input("numbering-checkbox", "value"),
+            Input("source-picker", "value"),
+            Input("model-picker", "value"),
+        )
+        def _agg_readonly(numbering_val, source_folder, model_key):
+            controls = {"padding": "0.2em 1.25em 0.4em", "display": "flex",
+                        "alignItems": "center", "flexWrap": "wrap"}
+            body = {"padding": "0.1em 1.25em 1em",
+                    "maxHeight": "46vh", "overflowY": "auto"}
+            if not feature_ids_active(numbering_val, source_folder, model_key):
+                return controls, body, ""
+            lock = {"opacity": 0.7, "pointerEvents": "none"}
+            return {**controls, **lock}, {**body, **lock}, AGG_LOCK_NOTE
+
         # ---- Stage 3 aggregation: autosave the in-progress decisions -------
         # The panel's rows are rebuilt from scratch on every source change, ↻
         # Reload and new submission, so without this every pick lives only in
@@ -632,12 +676,21 @@ def register_callbacks(
             State({"type": "agg-edit-reason", "key": ALL}, "value"),
             State({"type": "agg-edit-reason", "key": ALL}, "id"),
             State("agg-view-store", "data"),
+            State("numbering-checkbox", "value"),
+            State("source-picker", "value"),
+            State("model-picker", "value"),
             prevent_initial_call=True,
         )
         def _autosave_agg_draft(final_vals, accept_vals, _rob_blurs, _edit_blurs,
                                 final_ids, rob_reason_vals, rob_reason_ids,
                                 accept_ids, edit_reason_vals, edit_reason_ids,
-                                store_payload):
+                                store_payload, numbering_val, source_folder,
+                                model_key):
+            # pointer-events:none is cosmetic; refuse the write too, so a
+            # stale client or a crafted request can't persist decisions made
+            # against feature numbers.
+            if feature_ids_active(numbering_val, source_folder, model_key):
+                return no_update
             # The source comes from agg-view-store, NOT source-picker: the
             # store is published in the same response as the children these
             # inputs belong to, so it always names the source whose rows are
@@ -760,12 +813,15 @@ def register_callbacks(
             State({"type": "agg-edit-reason", "key": ALL}, "id"),
             State("source-picker", "value"),
             State("reload-counter", "data"),
+            State("numbering-checkbox", "value"),
+            State("model-picker", "value"),
             prevent_initial_call=True,
         )
         def _apply_aggregated(_n, final_vals, final_ids, rob_reason_vals,
                               rob_reason_ids, accept_vals, accept_ids,
                               edit_reason_vals, edit_reason_ids,
-                              source_folder, reload_ctr):
+                              source_folder, reload_ctr, numbering_val,
+                              model_key):
             hide = {"display": "none"}
 
             def fail(msg):
@@ -774,6 +830,9 @@ def register_callbacks(
             src = _source_from_folder(source_folder) if source_folder else None
             if src is None:
                 return fail("No source selected.")
+            if feature_ids_active(numbering_val, source_folder, model_key):
+                return fail("Showing feature IDs — switch to cluster IDs "
+                            "to apply Stage-3 decisions.")
             finals, rob_reasons, accepted, edit_reasons = _collect_decisions(
                 final_ids, final_vals, rob_reason_ids, rob_reason_vals,
                 accept_ids, accept_vals, edit_reason_ids, edit_reason_vals)
@@ -1038,7 +1097,7 @@ def register_callbacks(
                            selection, visualize_val, cluster_rows, edits,
                            no_changes_val, hide_non_robust_val, only_3sigma_val,
                            agg_rec, uirev_prefix, reset_counter=0,
-                           astrometry_val=None):
+                           astrometry_val=None, numbering_val=None):
         """Resolve the plot dataframe and build a summary figure.
 
         Shared by the left (header ``view-picker``) summary and the right-pane
@@ -1099,6 +1158,13 @@ def register_callbacks(
             label = f"{src.source}  ·  astrometric ref"
             # (0,0) is no longer the core — the core cluster plots just off it.
             origin_label = "reference"
+        # Feature IDs vs cluster IDs. Derived from the PLOTTED df, so a model
+        # without the column (a backup) silently stays on clusterID, and a
+        # visualized merge that folds two features into one cluster labels it
+        # with both ("4+5") instead of picking one.
+        labels = cluster_labels_for(df, _use_feature_ids(numbering_val))
+        if labels.is_feature:
+            label = f"{label}  ·  feature IDs"
         fig = build_summary_figure(
             df, view=view, z=z,
             vector_scale_factor=vector_scale or 1.0,
@@ -1106,6 +1172,7 @@ def register_callbacks(
             only_3sigma=bool(only_3sigma_val),
             source_label=label,
             origin_label=origin_label,
+            labels=labels,
         )
         # Persist the user's zoom across selection clicks, visualize toggle,
         # vector scale change, edits etc. — anything that doesn't change the
@@ -1148,16 +1215,19 @@ def register_callbacks(
         Input("agg-preview-rec", "data"),
         Input("summary-reset-counter", "data"),
         Input("astrometry-checkbox", "value"),
+        Input("numbering-checkbox", "value"),
     )
     def _refresh_summary(source_folder, model_key, view, vector_scale,
                          selection, visualize_val, cluster_rows, edits,
                          no_changes_val, hide_non_robust_val, only_3sigma_val,
-                         _reload_counter, agg_rec, summary_reset, astrometry_val):
+                         _reload_counter, agg_rec, summary_reset, astrometry_val,
+                         numbering_val):
         return _build_summary_fig(
             source_folder, model_key, view, vector_scale, selection,
             visualize_val, cluster_rows, edits, no_changes_val,
             hide_non_robust_val, only_3sigma_val, agg_rec, "summary",
-            reset_counter=summary_reset, astrometry_val=astrometry_val)
+            reset_counter=summary_reset, astrometry_val=astrometry_val,
+            numbering_val=numbering_val)
 
     # ---- second summary (right pane) -------------------------------------
     # Renders a second summary view in place of the epoch overlay when the
@@ -1182,12 +1252,13 @@ def register_callbacks(
         Input("agg-preview-rec", "data"),
         Input("summary-reset-counter", "data"),
         Input("astrometry-checkbox", "value"),
+        Input("numbering-checkbox", "value"),
     )
     def _refresh_summary_right(source_folder, model_key, mode, vector_scale,
                                selection, visualize_val, cluster_rows, edits,
                                no_changes_val, hide_non_robust_val,
                                only_3sigma_val, _reload_counter, agg_rec,
-                               summary_reset, astrometry_val):
+                               summary_reset, astrometry_val, numbering_val):
         # "overlay" → the epoch overlay is showing; the right summary is hidden,
         # so do no work.
         if mode == "overlay":
@@ -1196,7 +1267,8 @@ def register_callbacks(
             source_folder, model_key, mode, vector_scale, selection,
             visualize_val, cluster_rows, edits, no_changes_val,
             hide_non_robust_val, only_3sigma_val, agg_rec, "summary-right",
-            reset_counter=summary_reset, astrometry_val=astrometry_val)
+            reset_counter=summary_reset, astrometry_val=astrometry_val,
+            numbering_val=numbering_val)
 
     # ---- summary Reset view button ---------------------------------------
     # Bumps a counter folded into BOTH summary graphs' uirevision, forcing a
@@ -1433,11 +1505,13 @@ def register_callbacks(
         Input("reload-counter", "data"),
         Input("agg-preview-rec", "data"),
         Input("astrometry-checkbox", "value"),
+        Input("numbering-checkbox", "value"),
     )
     def _refresh_overlay(source_folder, model_key, epoch_int,
                          visualize_val, cluster_rows, edits, no_changes_val,
                          use_fits_val, stacked_val, reset_counter,
-                         _reload_counter, agg_rec, astrometry_val):
+                         _reload_counter, agg_rec, astrometry_val,
+                         numbering_val):
         if not source_folder or not model_key or epoch_int is None:
             return go.Figure(), None
         src = _source_from_folder(source_folder)
@@ -1476,6 +1550,9 @@ def register_callbacks(
                 origin_label = "reference"
             else:
                 ref_label = "Origin: fitted core (no astrometry this epoch)"
+        # Numbering for the drawn cluster labels. From the APPLIED df, so it
+        # matches the summary pane beside it (same resolution path).
+        _labels = cluster_labels_for(applied_df, _use_feature_ids(numbering_val))
         if not applied_df.equals(bundle.cluster_df):
             # Construct a shallow shim bundle with the patched df. The
             # SourceBundle dataclass is mutable; cheap to copy fields.
@@ -1497,10 +1574,64 @@ def register_callbacks(
             image_source="fits" if use_fits_val else "synthesize",
             stacked=bool(stacked_val),
             uirevision=f"overlay:{source_folder}:{reset_counter or 0}",
-            source_label=src.source,
+            source_label=(f"{src.source}  ·  feature IDs"
+                          if _labels.is_feature else src.source),
             ref_label=ref_label,
             origin_label=origin_label,
+            labels=_labels,
         )
+
+    # ---- numbering: per-source default + availability --------------------
+    # Feature IDs are the default only once a source is `final` (its cluster
+    # set is settled and those are the numbers that get published); while the
+    # review is live the default stays clusterID, the numbering every
+    # recommendation is written in. The option is disabled outright on a model
+    # whose CSV has no featureID column — every backup, and any pre-2026-12
+    # run — so a reviewer never ticks it and sees nothing change.
+    #
+    # Switching MODEL deliberately preserves the reviewer's current pick
+    # (comparing models is the reason to switch, and bouncing the numbering
+    # back each time would fight that); switching SOURCE re-applies the
+    # per-source default.
+    @app.callback(
+        Output("numbering-checkbox", "value"),
+        Output("numbering-checkbox", "options"),
+        Input("source-picker", "value"),
+        Input("model-picker", "value"),
+        Input("reload-counter", "data"),
+        State("numbering-checkbox", "value"),
+    )
+    def _init_numbering(source_folder, model_key, _reload_counter, current_val):
+        available = model_has_feature_ids(source_folder, model_key)
+        label = (" Show cluster IDs (enables recommendations)" if available
+                 else " Show cluster IDs (no feature IDs in this model)")
+        opts = [{"label": label, "value": CLUSTER_MODE,
+                 "disabled": not available}]
+        if not available:
+            return [CLUSTER_MODE], opts
+        if ctx.triggered_id == "model-picker" and current_val is not None:
+            return current_val, opts
+        src = _source_from_folder(source_folder) if source_folder else None
+        phase = source_phase(recommendations_dir, src.source) if src else "open"
+        return ([] if feature_ids_default_on(phase) else [CLUSTER_MODE]), opts
+
+    # Separate from _init_numbering because it has to react to the reviewer
+    # ticking the box, and a component property cannot be both an Input and an
+    # Output of one callback.
+    @app.callback(
+        Output("numbering-status", "children"),
+        Input("numbering-checkbox", "value"),
+        Input("source-picker", "value"),
+        Input("model-picker", "value"),
+        Input("reload-counter", "data"),
+    )
+    def _numbering_status(numbering_val, source_folder, model_key,
+                          _reload_counter):
+        if not model_has_feature_ids(source_folder, model_key):
+            return "— no feature IDs in this model"
+        if wants_cluster_ids(numbering_val):
+            return "— feature IDs available"
+        return "— showing feature IDs (read-only)"
 
     # ---- astrometric-reference availability + status ---------------------
     # Coverage is partial in two directions: only ~55% of the sample has any

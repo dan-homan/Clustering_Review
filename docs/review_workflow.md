@@ -114,6 +114,24 @@ Cross-ID / use-in-fit (in applied sequence):
   they haven't and offers to append them
   (`notes.audit.builder_comments_missing`).
 
+## Feature IDs make a finalized source read-only by default
+
+Once a source is `final` the app shows the pipeline's `featureID` numbering
+rather than `clusterID` — those are the numbers that get published — and in
+that mode **recommendations and Stage-3 decisions are disabled**. Every edit,
+vote and JSON key is a clusterID, and the feature relabel does not preserve the
+reserved ids the code branches on, so a decision must never be composed against
+feature numbers. A reviewer or admin ticks **"Show cluster IDs"** in the header
+to make the panels live again.
+
+Stage 1 / Stage 2 / open sources default to `clusterID`, so live review work is
+unaffected. The toggle is still available there (the column exists on nearly
+every source), and is disabled outright on a model whose CSV has no `featureID`
+column — every `backups/` CSV, and any pre-2026-12 run. The 📝 dated-note box
+stays editable in both modes: it writes prose into `notes/<source>.md`, not a
+decision. Design details in `CLAUDE.md` § Feature IDs. Reviewer decision
+2026-12-07.
+
 ## Lifecycle / stages
 
 - **Stage 1 — brief review.** Quick flags. Seeded from the Google doc. (Future:

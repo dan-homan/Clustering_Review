@@ -28,6 +28,7 @@ from ..recommendations.notebook_format import format_submission_text
 from ..recommendations.schema import (
     ClusterFeedback, EpochFeedback, Edit, Recommendation,
 )
+from .numbering import LOCK_NOTE, feature_ids_active
 from ..recommendations.store import (
     delete_recommendation, delete_submission, is_submitted,
     load_recommendation, load_recommendation_by_slug, recommendations_locked,
@@ -1208,11 +1209,12 @@ def register(
         State({"type": "epoch-comment", "epoch": ALL}, "id"),
         State("edits-store", "data"),
         State("no-changes-checkbox", "value"),
+        State("numbering-checkbox", "value"),
         prevent_initial_call=True,
     )
     def _do_submit(_trigger, source_folder, model_key, source_comment,
                    radio_vals, radio_ids, cluster_comment_vals, cluster_comment_ids,
-                   epoch_vals, epoch_ids, edits, no_changes_val):
+                   epoch_vals, epoch_ids, edits, no_changes_val, numbering_val):
         cluster_rows = _cluster_rows_from_components(
             radio_vals, radio_ids, cluster_comment_vals, cluster_comment_ids)
         epoch_rows = [{"epoch": i["epoch"], "comment": (v or "")}
@@ -1220,6 +1222,10 @@ def register(
         # Defensive: don't fire on non-current models (button is hidden but
         # could still be triggered by stale state).
         if not source_folder or model_key != "current":
+            return no_update, no_update
+        if feature_ids_active(numbering_val, source_folder, model_key):
+            # Panel is locked while feature numbers are showing; refuse the
+            # submission too rather than trusting pointer-events.
             return no_update, no_update
         source_name = _source_name_from_folder(source_folder)
         if source_name is None:
@@ -1302,24 +1308,40 @@ def register(
     # Lock the whole panel when:
     #   - the model isn't "current" (backup_* / rec:<slug> are view-only), or
     #   - the source is still in Stage 1 / Stage 2 and we're not in --admin
-    #     mode (it isn't open for reviewer recommendations yet).
+    #     mode (it isn't open for reviewer recommendations yet), or
+    #   - the plots are showing featureIDs. Every edit, vote and JSON key is a
+    #     clusterID, and the feature relabelling doesn't preserve the reserved
+    #     ids the app branches on, so a recommendation must never be written
+    #     while the reviewer is reading feature numbers. A `final` source
+    #     defaults to feature IDs, so this is the usual state there; the
+    #     reviewer unticks "Show cluster IDs" to edit. Reviewer decision
+    #     2026-12-07.
+    #
+    # Only the feature-ID lock emits a reason: the other two are evident from
+    # the model picker / the source's stage, whereas a display toggle silently
+    # disabling the panel reads as a bug.
     @app.callback(
         Output("recommendations-panel", "style"),
+        Output("numbering-lock-note", "children"),
         Input("model-picker", "value"),
         Input("source-picker", "value"),
+        Input("numbering-checkbox", "value"),
     )
-    def _panel_readonly(model_key, source_folder):
+    def _panel_readonly(model_key, source_folder, numbering_val):
         base = {"borderTop": "1px solid #ddd", "background": "#fafafa",
                 "marginTop": "0.5em"}
+        note = ""
         locked = bool(model_key and model_key != "current")
+        if feature_ids_active(numbering_val, source_folder, model_key):
+            locked, note = True, LOCK_NOTE
         if not locked:
             src = _source_name_from_folder(source_folder)
             if src is not None and recommendations_locked(
                 recommendations_dir, src, admin=admin):
                 locked = True
         if locked:
-            return {**base, "opacity": 0.7, "pointerEvents": "none"}
-        return base
+            return {**base, "opacity": 0.7, "pointerEvents": "none"}, note
+        return base, note
 
     # ---- 5) Autosave on any field change ---------------------------------
     # Skipped when the model isn't "current" (rec:<slug> and backup_*).
@@ -1346,12 +1368,18 @@ def register(
         State({"type": "epoch-comment", "epoch": ALL}, "id"),
         State("source-picker", "value"),
         State("model-picker", "value"),
+        State("numbering-checkbox", "value"),
         prevent_initial_call=True,
     )
     def _autosave(source_comment, _cluster_store, _epoch_store, edits,
                   no_changes_val, radio_vals, radio_ids, cluster_comment_vals,
                   cluster_comment_ids, epoch_vals, epoch_ids,
-                  source_folder, model_key):
+                  source_folder, model_key, numbering_val):
+        # pointer-events:none only stops the mouse. Refuse the write as well,
+        # so a stale client can't save a recommendation that was composed
+        # while feature numbers were on screen.
+        if feature_ids_active(numbering_val, source_folder, model_key):
+            return no_update
         cluster_rows = _cluster_rows_from_components(
             radio_vals, radio_ids, cluster_comment_vals, cluster_comment_ids)
         epoch_rows = [{"epoch": i["epoch"], "comment": (v or "")}

@@ -38,6 +38,7 @@ Clustering_Review/
         ├── projects.py          # multi-project registry + WSGI dispatcher
         ├── data/
         │   ├── loader.py        # source/model discovery, CSV+NPZ load
+        │   ├── feature_ids.py   # featureID = DISPLAY relabel of clusterID
         │   ├── window_fits.py   # cluster_fits/*.npz loader + nwin_choices store
         │   ├── fits_cache.py    # MOJAVE URL + on-disk FITS cache
         │   ├── source_params.py # per-source redshift from source_run_param.csv
@@ -63,6 +64,7 @@ Clustering_Review/
         └── ui/
             ├── layout.py        # header + body + recommendations panel
             ├── callbacks.py     # source/model/view + selection + summary/overlay
+            ├── numbering.py     # is feature-ID mode on? (drives the read-only lock)
             ├── urls.py          # rel(): prefix-aware in-app links (reverse proxy)
             ├── dashboard.py / dashboard_callbacks.py  # Assignment Dashboard page
             ├── compare.py / compare_callbacks.py      # /compare XVIII-vs-clustering page
@@ -78,7 +80,7 @@ Source folder = `<source>_<emin>-<emax>` (underscore, not dot).
 
 ### `merged_win_results.csv` (one row per epoch × clusterID)
 
-Key columns: `source, band, ep_name, epoch (decimal yr), clusterID,
+Key columns: `source, band, ep_name, epoch (decimal yr), featureID, clusterID,
 N_Icc, N_QUcc, avg_x, avg_y, dist, pa, core_x, core_y, fwhm_maj, fwhm_min,
 iflux, qflux, uflux, pflux, evpa, select, robust, use_in_fit,
 ClusterType, Nclusters, Nepochs, ep_min, ep_max, ref_epoch, origID,
@@ -89,6 +91,10 @@ sizePA, bmaj, bmin, bpa, inoise, pnoise`.
 - `clusterID == 0` → core (typically). Don't plot PA for the core.
 - `clusterID >= 1000` → special/synthetic; treat like unassigned (black `+`).
 - `robust`, `use_in_fit`, `select` are Python booleans after read_csv.
+- `featureID` → the **display** relabel of `clusterID` (added 2026-12; absent
+  from older CSVs, from every `backups/` CSV, from the Window-N fits and from
+  the XVIII table, so ALWAYS check before use). See **Feature IDs** below.
+  **Never branch on it.**
 
 ### `merged_win_results.plotdata.npz` (numpy pickle, `allow_pickle=True`)
 
@@ -462,6 +468,69 @@ backwards. Reviewer decision 2026-10-29.
   core-referenced (XVIII has no astrometry → the panels would sit in different
   frames and break the shared extent); Window-N too (no `ep_name` to join —
   `apply_astrometric_reference` no-ops on such a frame by design).
+
+### Feature IDs (header checkbox; `data/feature_ids.py`, `ui/numbering.py`)
+
+`featureID` is the **display** numbering — the per-source relabel of
+`clusterID` into the numbers a reader of the paper sees. It changes the text on
+screen and NOTHING else.
+
+- **Never branch on it, ever.** `clusterID` carries reserved values the code
+  relies on (`0` core, `-1` unassigned, `999` park, `>=1000` synthetic) and the
+  relabel does **not** preserve them: in production a park `999` becomes `362`
+  and a synthetic `1000` becomes `203`, both indistinguishable from an ordinary
+  feature (`0` / `-1` survive by luck of construction). So `_cluster_style`,
+  the legend gate, `robust` collapse, eligibility, `customdata[0]`,
+  `legendgroup`, the CC→cluster mapping and every byte of recommendation JSON
+  stay on `clusterID`. Pinned by
+  `tests/test_feature_ids.py::test_styling_and_customdata_stay_on_the_clusterid`.
+- **Threading.** `cluster_labels_for(df, use_feature_ids)` → a `ClusterLabels`
+  (`mapping` + `noun`), passed as `build_summary_figure(labels=)` /
+  `build_overlay_figure(labels=)` / `overlay_figure_for_epoch(labels=)`. The
+  default `CLUSTER_LABELS` is the identity labelling, and
+  `cluster_labels_for` falls back to it whenever the column is missing — so a
+  caller needs no branch and a backup silently renders clusterIDs. Sites: both
+  summary panes' legend + hover, the Kinematics speed scatter, the overlay's
+  black number + its hover.
+- **Label format**: bare numbers; the mode is stated **once per figure** in the
+  source badge (`0003-066u  ·  feature IDs`), not prefixed onto every label.
+- **Default = feature IDs only when `source_phase == "final"`**
+  (`feature_ids_default_on`). While a review is live the default stays
+  clusterID — the numbering every recommendation is written in. NB all 483
+  production sources are currently `final`, so feature IDs are the default
+  sample-wide.
+- **Feature-ID mode is READ-ONLY.** While feature numbers are on screen, both
+  the reviewer `#recommendations-panel` AND the admin Stage-3 panel
+  (`agg-controls-row` + `agg-panel-body`) are locked, and
+  `_autosave` / `_do_submit` / `_autosave_agg_draft` / `_apply_aggregated`
+  **refuse the write** — `pointerEvents:none` only stops a mouse. A reviewer
+  ticks "Show cluster IDs" to edit. Reviewer decision 2026-12-07. The 📝
+  dated-note box is deliberately NOT locked (prose into `notes/`, not a
+  clusterID-keyed decision).
+- **`ui/numbering.feature_ids_active(value, folder, model)` is the one
+  predicate the locks key on** — and it checks the *displayed model* as well as
+  the checkbox. The checkbox alone is wrong: a model with no `featureID`
+  column renders cluster numbers whatever the box says, and locking the panel
+  then is inexplicable. A `load_bundle` failure reads as "no feature IDs", i.e.
+  editable, so an unrelated error can't lock the UI.
+- **Toggle**: `dcc.Checklist(id="numbering-checkbox")`, header, value
+  `"cluster"` = clusterID = editable. `_init_numbering` sets the per-source
+  default and **disables** the option where the column is absent; it preserves
+  the reviewer's pick across a **model** change (comparing models is why you
+  switch) and re-applies the default on a **source** change.
+  `_numbering_status` is separate because a property can't be both Input and
+  Output of one callback.
+- **A merged cluster names both features.** Visualizing a rec rewrites
+  `clusterID` and leaves `featureID` alone, so one cluster can hold two
+  features; `feature_label_map` labels it `"4+5"` rather than silently picking
+  one — which also reads as the explanation of why two tracks became one. A
+  cluster invented by a re-ID has no feature identity and falls back to its
+  clusterID.
+- **Scope**: the main review page only. `/compare` stays on clusterID (XVIII
+  has no `featureID`, so the two panels would carry different numbering —
+  same precedent as it staying core-referenced) and so does Window-N (the
+  window fits have no such column). Both get it for free by not passing
+  `labels`.
 
 ## Recommendations
 
@@ -1198,6 +1267,17 @@ auto-discovered otherwise). For Drive data: use Google Drive for Desktop and poi
   config and are fine, which is what makes it easy to miss — the page loads and
   only navigation is wrong. `rel()` reads the prefix from the Flask app serving
   the current request (`create_app` stashes it in `server.config`).
+- **`featureID` is a label, never a key.** It does not preserve `clusterID`'s
+  reserved values (park `999` → `362`, synthetic `1000` → `203`), so anything
+  that branches on a cluster's id — styling, legend gating, robust/eligibility,
+  `customdata[0]`, `legendgroup`, CC→cluster mapping, every edit and vote — must
+  see the `clusterID`. The relabel reaches exactly the text drawn on screen,
+  via `ClusterLabels`. See **Feature IDs** above.
+- **The feature-ID lock must be checked SERVER-SIDE too.** The panel styling
+  (`opacity` + `pointerEvents:none`) is cosmetic; `_autosave`, `_do_submit`,
+  `_autosave_agg_draft` and `_apply_aggregated` each re-test
+  `feature_ids_active(...)` and refuse, so a stale client or a hand-rolled POST
+  can't persist a decision composed against feature numbers.
 - **Don't write back into `Results/`.** Recommendations are the only output.
 - **`grab_mojave_image` opens local files, not URLs.** The web app has its own
   fetcher; don't reuse that function.

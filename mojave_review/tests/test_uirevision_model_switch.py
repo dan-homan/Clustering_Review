@@ -114,6 +114,9 @@ def _base(folder, **over):
         "use-fits-checkbox": [],
         "stack-image-checkbox": [],
         "astrometry-checkbox": [],
+        # clusterID numbering — the editable default. Feature-ID mode is a
+        # display relabel and must not touch uirevision either way.
+        "numbering-checkbox": ["cluster"],
         "reload-counter": 0,
         "agg-preview-rec": None,
         "summary-reset-counter": 0,

@@ -23,6 +23,8 @@ import pandas as pd
 import plotly.graph_objects as go
 from plotly.subplots import make_subplots
 
+from ..data.feature_ids import CLUSTER_LABELS, ClusterLabels
+
 
 # ---------------------------------------------------------------------------
 # Style tables — ported from cluster_code.py (cl_colors / cl_markers / cl_fill)
@@ -269,6 +271,7 @@ def _add_cluster_traces(
     show_legend: bool, show_fit: np.ndarray | None = None,
     ylabel_for_hover: str = "y", error_y_arr: np.ndarray | None = None,
     yunit: str = "", hover_extra: str = "",
+    labels: ClusterLabels = CLUSTER_LABELS,
 ) -> None:
     color, symbol, filled = _cluster_style(s.cid, s.robust)
     marker = _marker_style(color, symbol, filled)
@@ -286,12 +289,15 @@ def _add_cluster_traces(
             line={"color": color, "width": 1, "dash": "dot"},
             marker=marker,
             error_y=_err_dict(error_y_arr, color),
-            name=str(s.cid) if in_legend else None,
+            name=labels.text(s.cid) if in_legend else None,
             legendgroup=f"cid_{s.cid}",
             showlegend=show_legend and in_legend,
             customdata=_customdata(s),
             hovertemplate=(
-                f"cluster %{{customdata[0]:.0f}}<br>"
+                # The label is interpolated rather than read from customdata:
+                # one trace is one cluster, and customdata[0] must keep holding
+                # the clusterID for the click-selection callback.
+                f"{labels.noun} {labels.text(s.cid)}<br>"
                 f"epoch %{{customdata[2]}}<br>"
                 f"{ylabel_for_hover} %{{y:.4g}}{yunit}{hover_extra}"
                 "<extra></extra>"
@@ -348,7 +354,8 @@ def _add_cluster_traces(
 
 
 def _add_xy_traces(fig: go.Figure, s: _Slice, row: int, col: int,
-                   show_legend: bool) -> None:
+                   show_legend: bool,
+                   labels: ClusterLabels = CLUSTER_LABELS) -> None:
     """One cluster's centroid track in (x, y) mas relative to the core, with
     1-sigma x/y error bars (the XY panel — the bottom of the Position view).
     Mirrors _add_cluster_traces' legend / selection / use-in-fit conventions
@@ -365,13 +372,13 @@ def _add_xy_traces(fig: go.Figure, s: _Slice, row: int, col: int,
             marker=marker,
             error_x=_err_dict(s.sig_dx, color),
             error_y=_err_dict(s.sig_dy, color),
-            name=str(s.cid) if in_legend else None,
+            name=labels.text(s.cid) if in_legend else None,
             legendgroup=f"cid_{s.cid}",
             showlegend=show_legend and in_legend,
             customdata=_customdata(s),
             meta=_xy_meta("track", s.time, s.xpos, s.ypos),
             hovertemplate=(
-                "cluster %{customdata[0]:.0f}<br>"
+                f"{labels.noun} {labels.text(s.cid)}<br>"
                 "epoch %{customdata[2]}<br>"
                 "x %{x:.3f} mas<br>y %{y:.3f} mas<extra></extra>"
             ),
@@ -426,7 +433,8 @@ def _has_xy_offset(s: _Slice) -> bool:
 
 
 def _draw_xy(fig: go.Figure, slices: list[_Slice], row: int,
-             show_legend: bool, origin_label: str = "core") -> None:
+             show_legend: bool, origin_label: str = "core",
+             labels: ClusterLabels = CLUSTER_LABELS) -> None:
     """Draw the XY centroid-track panel (per-cluster (x, y) mas vs the reference
     position) on subplot ``row``: +x reversed, a black × at the origin, and a
     10%-padded range. The unassigned cluster (-1) is never drawn; the core (0)
@@ -460,7 +468,8 @@ def _draw_xy(fig: go.Figure, slices: list[_Slice], row: int,
         # 2026-10-29.
         if s.cid == 0 and not _has_xy_offset(s):
             continue
-        _add_xy_traces(fig, s, row=row, col=1, show_legend=show_legend)
+        _add_xy_traces(fig, s, row=row, col=1, show_legend=show_legend,
+                       labels=labels)
         all_x.extend(float(v) for v in s.xpos if np.isfinite(v))
         all_y.extend(float(v) for v in s.ypos if np.isfinite(v))
     fig.add_trace(
@@ -618,6 +627,7 @@ def build_summary_figure(
     vector_scale_abs: float | None = None,
     kin_extent: "tuple | None" = None,
     origin_label: str = "core",
+    labels: ClusterLabels = CLUSTER_LABELS,
 ) -> go.Figure:
     """Build a 2-row (top/bottom) summary figure for one of the four views.
 
@@ -635,6 +645,13 @@ def build_summary_figure(
     shared value (see `shared_vector_scale_abs`) to make vector length mean the
     same speed across several panels. None → auto (median speed at ~1/5th of
     the panel span, floored at 0.05 mas/yr).
+
+    `labels` chooses the NUMBER printed for each cluster — legend entry, hover
+    line, and the noun in front of it ("cluster 4" vs "feature 3"). It is
+    display only: `_cluster_style`, the legend gating, the motion fits and
+    `customdata[0]` all keep using the real clusterID, because the feature
+    relabelling does not preserve the reserved ids those depend on (see
+    `data/feature_ids`). Default = the plain clusterID labelling.
 
     `origin_label` names what the black × at (0, 0) IS, for its hover text.
     "core" by default, since that's what the reference position normally is;
@@ -714,13 +731,14 @@ def build_summary_figure(
                     show_fit=show_fit,
                     ylabel_for_hover="dist", error_y_arr=s.sig_dist,
                     hover_extra=_motion_hover_extra(mf, z),
+                    labels=labels,
                 )
         fig.update_xaxes(title_text="Epoch", row=1, col=1)
         fig.update_yaxes(title_text="Distance from origin [mas]", row=1, col=1)
         # Legend comes from the distance traces (row 1); XY (row 2) reuses the
         # same legendgroups, so show_legend=False avoids duplicate entries.
         _draw_xy(fig, slices, row=2, show_legend=False,
-                 origin_label=origin_label)
+                 origin_label=origin_label, labels=labels)
         # Tell the letterbox script that THIS figure's bottom panel is the
         # equal-aspect XY track (Kinematics' bottom shares the "X/Y [mas]" axis
         # titles but keeps scaleanchor, so titles can't disambiguate).
@@ -733,7 +751,7 @@ def build_summary_figure(
                 _add_cluster_traces(
                     fig, s, row=1, col=1, ydata=s.pa,
                     show_legend=True, ylabel_for_hover="PA",
-                    error_y_arr=s.sig_pa,
+                    error_y_arr=s.sig_pa, labels=labels,
                 )
         fig.update_xaxes(title_text="Epoch", row=1, col=1)
         fig.update_yaxes(title_text="PA [deg]", row=1, col=1)
@@ -745,11 +763,13 @@ def build_summary_figure(
             _add_cluster_traces(
                 fig, s, row=1, col=1, ydata=s.flux,
                 show_legend=True, ylabel_for_hover="I", yunit=" Jy",
+                labels=labels,
             )
             if s.cid >= 0:
                 _add_cluster_traces(
                     fig, s, row=2, col=1, ydata=s.tb_obs,
                     show_legend=False, ylabel_for_hover="Tb", yunit=" K",
+                    labels=labels,
                 )
         fig.update_xaxes(title_text="Epoch", row=1, col=1)
         fig.update_xaxes(title_text="Epoch", row=2, col=1)
@@ -764,10 +784,12 @@ def build_summary_figure(
             _add_cluster_traces(
                 fig, s, row=1, col=1, ydata=s.pflux,
                 show_legend=True, ylabel_for_hover="P", yunit=" Jy",
+                labels=labels,
             )
             _add_cluster_traces(
                 fig, s, row=2, col=1, ydata=s.evpa,
                 show_legend=False, ylabel_for_hover="EVPA", yunit=" deg",
+                labels=labels,
             )
         fig.update_xaxes(title_text="Epoch", row=1, col=1)
         fig.update_xaxes(title_text="Epoch", row=2, col=1)
@@ -779,7 +801,7 @@ def build_summary_figure(
                          vector_scale_factor=vector_scale_factor,
                          only_3sigma=only_3sigma, z=z,
                          vector_scale_abs=vector_scale_abs,
-                         origin_label=origin_label)
+                         origin_label=origin_label, labels=labels)
         # Always show the (0 distance, 0 speed) corner so the reader can see
         # where each feature sits relative to the core and to zero motion.
         # Distances and speeds are non-negative, so rangemode="tozero" anchors
@@ -911,6 +933,7 @@ def _draw_kinematics(
     z: float = 0.0,
     vector_scale_abs: float | None = None,
     origin_label: str = "core",
+    labels: ClusterLabels = CLUSTER_LABELS,
 ) -> None:
     fits = [mf for mf in motion_fits.values()
             if mf is not None and mf.cid > 0
@@ -932,9 +955,9 @@ def _draw_kinematics(
                 x=[mf.median_dist], y=[mf.speed],
                 mode="markers", marker=marker,
                 error_y=_err_dict(np.array([mf.speed_err]), color),
-                name=str(mf.cid), legendgroup=f"cid_{mf.cid}",
+                name=labels.text(mf.cid), legendgroup=f"cid_{mf.cid}",
                 showlegend=True,
-                hovertemplate=(f"cluster {mf.cid}<br>"
+                hovertemplate=(f"{labels.noun} {labels.text(mf.cid)}<br>"
                                "median dist %{x:.2f} mas<br>"
                                f"speed {mf.speed:.3f} ± {mf.speed_err:.3f} "
                                "mas/yr<br>"

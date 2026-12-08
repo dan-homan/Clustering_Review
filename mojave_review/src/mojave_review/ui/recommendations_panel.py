@@ -437,6 +437,18 @@ def build_recommendations_panel(admin: bool = False) -> html.Div:
                        "display": "flex",
                        "alignItems": "center"},
             ),
+            # Why the panel is inert, when it is. The existing read-only
+            # modes (backup / alt / Rec:<slug> / pre-Stage-2) are self-evident
+            # from the model picker, but feature-ID numbering is a display
+            # toggle that happens to disable editing — without a stated
+            # reason a dimmed panel reads as a bug. Filled by
+            # recommendations_callbacks._panel_readonly; empty otherwise.
+            html.Div(
+                id="numbering-lock-note",
+                children="",
+                style={"padding": "0 0.75em 0.4em", "fontSize": "0.85em",
+                       "color": "#b9770e", "fontWeight": 600},
+            ),
             dcc.Tabs(
                 id="rec-tabs", value="clusters",
                 children=[_clusters_tab(), _edits_tab(),

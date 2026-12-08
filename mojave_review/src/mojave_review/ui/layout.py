@@ -353,8 +353,35 @@ def build_layout(results_dir: Path, reviewer: str, admin: bool = False,
                         style={"marginLeft": "0.4em", "fontSize": "0.8em",
                                "color": "#888", "whiteSpace": "nowrap"},
                     ),
+                    # Which numbering the plots print: the pipeline's
+                    # `featureID` (the numbers that get published) or the
+                    # `clusterID` every recommendation is written in. Phrased
+                    # as the clusterID override, and TICKED by default, because
+                    # feature-ID mode is deliberately read-only — see
+                    # data/feature_ids and the lock in
+                    # recommendations_callbacks._panel_readonly. Defaults are
+                    # set per source by _init_numbering (feature IDs only once
+                    # a source is `final`); disabled where the column is absent.
+                    dcc.Checklist(
+                        id="numbering-checkbox",
+                        options=[{"label": " Show cluster IDs "
+                                           "(enables recommendations)",
+                                  "value": "cluster"}],
+                        value=["cluster"],
+                        inputStyle={"marginRight": "0.3em"},
+                        style={"marginLeft": "1.5em",
+                               "fontSize": "0.9em",
+                               "color": "#444"},
+                    ),
+                    html.Span(
+                        id="numbering-status",
+                        children="",
+                        style={"marginLeft": "0.4em", "fontSize": "0.8em",
+                               "color": "#888", "whiteSpace": "nowrap"},
+                    ),
                 ],
-                style={"display": "flex", "alignItems": "center", "marginTop": "0.5em"},
+                style={"display": "flex", "alignItems": "center", "marginTop": "0.5em",
+                       "flexWrap": "wrap"},
             ),
         ],
         style={"padding": "0.75em 1em", "borderBottom": "1px solid #ddd",
@@ -870,6 +897,7 @@ def build_layout(results_dir: Path, reviewer: str, admin: bool = False,
                                            "fontWeight": 600, "color": "#c0392b"},
                                 ),
                             ],
+                            id="agg-controls-row",
                             style={"padding": "0.2em 1.25em 0.4em",
                                    "display": "flex", "alignItems": "center",
                                    "flexWrap": "wrap"},
@@ -879,6 +907,17 @@ def build_layout(results_dir: Path, reviewer: str, admin: bool = False,
                         # comments) come FIRST — they're the actionable content,
                         # so they sit directly under the buttons rather than
                         # below the dated-note box (which buried them).
+                        # Same reason-for-the-lock note as the reviewer
+                        # panel: feature-ID numbering makes the Stage-3
+                        # decisions inert too, and a silently dimmed panel
+                        # reads as a broken one.
+                        html.Div(
+                            id="agg-numbering-lock-note",
+                            children="",
+                            style={"padding": "0 1.25em 0.4em",
+                                   "fontSize": "0.85em", "color": "#b9770e",
+                                   "fontWeight": 600},
+                        ),
                         html.Div(
                             id="agg-panel-body",
                             style={"padding": "0.1em 1.25em 1em",

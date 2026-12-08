@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 
+from ..data.feature_ids import CLUSTER_LABELS, ClusterLabels
 from ..data.fits_cache import FitsRef, fetch_fits, open_fits
 from ._extent import compute_source_extent
 from .summary import _cluster_style  # private helper, but shared inside package
@@ -214,8 +215,14 @@ def build_overlay_figure(
     origin_label: str = "core",
     uirevision: str = "overlay",
     extent_override: tuple | None = None,
+    labels: ClusterLabels = CLUSTER_LABELS,
 ) -> go.Figure:
     """Build the FITS-overlay figure for one epoch.
+
+    ``labels`` chooses the NUMBER drawn on each cluster (and named in its
+    hover): clusterID by default, or the feature IDs when the caller asks for
+    them. Display only — the colour, the robust collapse and the CC→cluster
+    mapping all stay on clusterID (see ``data/feature_ids``).
 
     ``extent_override`` — when given (``((x_lo, x_hi), (y_lo, y_hi))``) — is
     used verbatim as the initial zoom box instead of the cluster footprint.
@@ -412,11 +419,11 @@ def build_overlay_figure(
                     go.Scatter(
                         x=[x], y=[y],
                         mode="text",
-                        text=[str(int(cid))],
+                        text=[labels.text(cid)],
                         textfont=dict(size=18, color="black",
                                       family="ui-monospace, monospace"),
                         showlegend=False,
-                        hovertemplate=(f"cluster {cid}<br>"
+                        hovertemplate=(f"{labels.noun} {labels.text(cid)}<br>"
                                        "center (%{x:.3f}, %{y:.3f}) mas<extra></extra>"),
                     )
                 )
@@ -620,6 +627,7 @@ def overlay_figure_for_epoch(
     origin_label: str = "core",
     extent: tuple | None = None,
     cbase_factor: float = 3.0,
+    labels: ClusterLabels = CLUSTER_LABELS,
 ) -> tuple[go.Figure, dict | None]:
     """Higher-level wrapper: prepares the Stokes I image (either by
     synthesizing it from clean components or by fetching the CLEAN FITS),
@@ -750,6 +758,7 @@ def overlay_figure_for_epoch(
         uirevision=uirevision,
         extent_override=extent,
         cbase_factor=cbase_factor,
+        labels=labels,
     )
 
     # Locate the beam trace by name. x_extent / y_extent are the initial
