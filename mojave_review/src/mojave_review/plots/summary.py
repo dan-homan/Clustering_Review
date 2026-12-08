@@ -176,6 +176,37 @@ def _build_slices(df: pd.DataFrame, z: float, shift_pa: bool,
 # ---------------------------------------------------------------------------
 
 
+def _rank_legend(fig: go.Figure, slices: list[_Slice],
+                 labels: ClusterLabels) -> None:
+    """Order the legend by the number the reader sees.
+
+    Traces are built in clusterID order (``_build_slices`` groups by it), which
+    IS the right order while clusterIDs are on screen but scrambles once the
+    feature relabelling is — features 4, 2, 3, 200 for clusters 2, 3, 4, 13.
+
+    Done with ``legendrank`` rather than by reordering the traces, so the draw
+    order (and therefore what overlaps what) is untouched. Applied by
+    ``legendgroup`` in one pass over the finished figure instead of threaded
+    through every trace helper: all of them already tag their traces
+    ``cid_<clusterID>``, so this cannot fall out of step with a new helper or a
+    new view. Harmless in clusterID mode — it reproduces the order already
+    there.
+    """
+    order = sorted((s.cid for s in slices), key=labels.sort_key)
+    rank = {cid: i for i, cid in enumerate(order)}
+    for trace in fig.data:
+        group = getattr(trace, "legendgroup", None) or ""
+        if not group.startswith("cid_"):
+            continue
+        try:
+            cid = int(group[4:])
+        except ValueError:
+            continue
+        # Offset from plotly's default rank (1000) so a trace we don't rank
+        # keeps its relative position instead of jumping to the front.
+        trace.legendrank = 1000 + rank.get(cid, len(rank))
+
+
 def _set_log_yaxis(fig: go.Figure, row: int, col: int, title: str) -> None:
     """Make a y-axis log-scaled with 10^x exponent-style tick labels.
 
@@ -840,6 +871,7 @@ def build_summary_figure(
         legend={"title": labels.legend_title, "tracegroupgap": 4},
         dragmode="zoom",
     )
+    _rank_legend(fig, slices, labels)
 
     # Per-panel source badge, top-left of EACH subplot, anchored to the axis
     # DOMAIN (not paper) so it (a) sits just above the actual plotted box —

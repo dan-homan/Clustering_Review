@@ -85,6 +85,27 @@ class ClusterLabels:
             return str(c)
         return self.mapping.get(c, str(c))
 
+    def sort_key(self, cid: int | float) -> tuple[int, float, str]:
+        """Order a cluster by the number the READER sees, not by its clusterID.
+
+        In clusterID mode this reproduces the existing order exactly (the
+        slices already arrive groupby-sorted), so the legend ordering needs no
+        mode branch. In feature-ID mode it is the whole point: clusterIDs
+        2/3/4/13 relabel to features 4/2/3/200, which otherwise lists as
+        4, 2, 3, 200.
+
+        A merged cluster labelled ``"4+5"`` sorts on its lowest feature, so it
+        lands where the reader expects to find feature 4. A label that isn't
+        numeric at all (a cluster invented by a re-ID, falling back to its
+        clusterID) sorts last rather than throwing.
+        """
+        text = self.text(cid)
+        head = text.split("+", 1)[0]
+        try:
+            return (0, float(head), text)
+        except ValueError:
+            return (1, 0.0, text)
+
     @property
     def legend_title(self) -> str:
         """Title-cased ``noun`` for the symbol legend's heading. Same word as

@@ -379,3 +379,70 @@ def test_submit_refuses_in_feature_id_mode(tmp_path):
     # The positive half, so this can't pass by submit being broken outright.
     json.loads(spec["callback"](*args, [CLUSTER_MODE], outputs_list=outs))
     assert path.is_file()
+
+
+# ---------------------------------------------------------------------------
+# legend ordering
+# ---------------------------------------------------------------------------
+
+def _legend_order(fig):
+    """The order plotly.js will render, per its own comparator: legend GROUPS
+    sort by the minimum legendrank in the group, then entries within a group by
+    legendrank (ties keep trace order)."""
+    group_min, names = {}, {}
+    for i, t in enumerate(fig.data):
+        grp = t.legendgroup or f"_solo{i}"
+        rank = 1000 if t.legendrank is None else t.legendrank
+        group_min[grp] = min(group_min.get(grp, rank), rank)
+        if t.showlegend and t.name:
+            names.setdefault(grp, (rank, i, t.name))
+    return [names[g][2] for g in sorted(
+        group_min, key=lambda g: (group_min[g], g)) if g in names]
+
+
+@pytest.mark.parametrize("view", ["Position", "Flux", "Kinematics"])
+def test_legend_is_sorted_by_the_displayed_number(view):
+    # Traces are built in clusterID order, so features 4, 2, 3, 200 (clusters
+    # 2, 3, 4, 13) would otherwise list in that scrambled order.
+    df = _df(True)
+    order = _legend_order(build_summary_figure(
+        df, view=view, labels=cluster_labels_for(df, True)))
+    assert order == sorted(order, key=float), order
+
+
+@pytest.mark.parametrize("view", ["Position", "Flux", "Kinematics"])
+def test_clusterid_legend_order_is_unchanged(view):
+    # The ranking is applied in both modes; in clusterID mode it must simply
+    # reproduce the groupby order that was already there.
+    df = _df(True)
+    order = _legend_order(build_summary_figure(df, view=view))
+    assert order == sorted(order, key=float), order
+
+
+def test_every_trace_of_one_cluster_shares_its_rank():
+    # What makes plotly's group ordering predictable: the group's minimum rank
+    # IS the cluster's rank, so the error-bar / use-in-fit / fit-line traces
+    # can't drag a group somewhere else.
+    df = _df(True)
+    fig = build_summary_figure(df, view="Position",
+                               labels=cluster_labels_for(df, True))
+    by_group = {}
+    for t in fig.data:
+        if (t.legendgroup or "").startswith("cid_"):
+            by_group.setdefault(t.legendgroup, set()).add(t.legendrank)
+    assert by_group
+    for grp, ranks in by_group.items():
+        assert len(ranks) == 1, (grp, ranks)
+
+
+def test_a_merged_cluster_sorts_on_its_lowest_feature():
+    # "1+4" belongs where the reader looks for feature 1.
+    labels = cluster_labels_for(_df(True), True)
+    assert labels.sort_key(0) < labels.sort_key(1)
+    merged = ClusterLabels(mapping={1: "1+4", 2: "2"}, noun="feature")
+    assert merged.sort_key(1) < merged.sort_key(2)
+
+
+def test_a_non_numeric_label_sorts_last_instead_of_raising():
+    labels = ClusterLabels(mapping={1: "3", 2: "n/a"}, noun="feature")
+    assert labels.sort_key(1) < labels.sort_key(2)

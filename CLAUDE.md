@@ -497,6 +497,21 @@ screen and NOTHING else.
   and the symbol legend's heading follows the numbering
   (`ClusterLabels.legend_title` → `Cluster` / `Feature`), so a reader never
   sees "Feature 3" listed under "Cluster".
+- **Legend order follows the displayed number** (`summary._rank_legend` +
+  `ClusterLabels.sort_key`). Traces are built in clusterID order
+  (`_build_slices` groups by it), so feature mode would otherwise list
+  4, 2, 3, 200 for clusters 2, 3, 4, 13. Done with **`legendrank`**, not by
+  reordering traces, so draw order (what overlaps what) is untouched; and
+  applied in ONE pass over the finished figure keyed on `legendgroup`
+  (`cid_<clusterID>`, which every helper already sets) rather than threaded
+  through each trace builder — so a new view or helper can't fall out of step.
+  Ranks are `1000 + position` (offset from plotly's default 1000, so an
+  unranked trace keeps its place). Applied in **both** modes: in clusterID
+  mode it reproduces the groupby order already there, so there's no branch.
+  Relies on plotly.js sorting legend **groups** by the minimum `legendrank`
+  in the group — every trace of one cluster carries the same rank, so the
+  group minimum *is* that rank. A merged `"4+5"` sorts on its lowest feature;
+  a non-numeric label sorts last rather than raising.
 - **Default = feature IDs only when `source_phase == "final"`**
   (`feature_ids_default_on`). While a review is live the default stays
   clusterID — the numbering every recommendation is written in. NB all 483
