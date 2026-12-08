@@ -46,7 +46,8 @@ from ..recommendations.stage3_draft import (
 )
 from ..recommendations.store import (
     archive_considered_submissions, is_submitted, list_other_reviewer_slugs,
-    load_recommendation, load_recommendation_by_slug, reviewer_slug, source_phase,
+    load_recommendation, load_recommendation_by_slug, recommendations_locked,
+    reviewer_slug, source_phase,
 )
 from . import recommendations_callbacks
 from .numbering import (
@@ -167,7 +168,16 @@ def register_callbacks(
             # aggregated recommendation is what the plots show.
             if agg_rec:
                 df = apply_recommendation(df, Recommendation.from_dict(agg_rec))
-            elif visualize_val:
+            elif visualize_val and not recommendations_locked(
+                recommendations_dir, source_name, admin=admin):
+                # The checkbox is disabled on a source this reviewer can't
+                # record against (`_manage_visualize_checkbox`), but that's
+                # only the UI: refuse here too, so a stale client or a
+                # hand-rolled POST can't render a `current/` draft that the
+                # reviewer can no longer edit and that no round will ever see.
+                # Same reasoning as the feature-ID and panel locks. On a
+                # finalized source such a draft is pure confusion — it looks
+                # like the live model but isn't. Reviewer decision 2026-12-08.
                 own_rec = build_rec_from_ui_state(
                     source=source_name, model="current",
                     reviewer=current_reviewer(reviewer),
@@ -1360,29 +1370,45 @@ def register_callbacks(
     # those modebar buttons are now stripped in ui/layout.py, selectedData
     # can no longer fire and the callback was dead code.)
 
-    # ---- visualize-checkbox state managed by the current model -----------
-    # model=current  -> user-controllable, default off
-    # model=backup_* -> disabled, off  (no recs apply to a backup)
-    # model=rec:<>   -> disabled, on   (visualization is the whole point)
+    # ---- visualize-checkbox state managed by the source + model ----------
+    # Locked source   -> disabled, OFF  (wins over every model branch below)
+    # model=current   -> user-controllable, default on
+    # model=backup_*  -> disabled, off  (no recs apply to a backup)
+    # model=rec:<>    -> disabled, on   (visualization is the whole point)
+    #
+    # The source branch comes first because a reviewer who cannot *record* a
+    # recommendation should not be able to apply one either: on a locked
+    # source the only thing left to visualize is their own stale `current/`
+    # draft — unfinishable, unsubmittable, and indistinguishable on screen
+    # from the real model. `--admin` is not locked, so the Stage-3 preview
+    # path is untouched. Reviewer decision 2026-12-08.
+    def _visualize_opt(disabled: bool, label: str | None = None):
+        return [{"label": label or " Visualize recommendations",
+                 "value": "yes", "disabled": disabled}]
+
     @app.callback(
         Output("visualize-checkbox", "options"),
         Output("visualize-checkbox", "value", allow_duplicate=True),
         Input("model-picker", "value"),
+        Input("source-picker", "value"),
         prevent_initial_call=True,
     )
-    def _manage_visualize_checkbox(model_key):
+    def _manage_visualize_checkbox(model_key, source_folder):
+        src = _source_from_folder(source_folder) if source_folder else None
+        if src is not None and recommendations_locked(
+            recommendations_dir, src.source, admin=admin):
+            # Say why, like the panel's lock note — a control that silently
+            # greys out reads as a bug.
+            return _visualize_opt(
+                True, " Visualize recommendations (source closed)"), []
         if not model_key:
-            return [{"label": " Visualize recommendations",
-                     "value": "yes", "disabled": True}], []
+            return _visualize_opt(True), []
         if model_key == "current":
-            return [{"label": " Visualize recommendations",
-                     "value": "yes", "disabled": False}], no_update
+            return _visualize_opt(False), no_update
         if model_key.startswith("rec:"):
-            return [{"label": " Visualize recommendations",
-                     "value": "yes", "disabled": True}], ["yes"]
+            return _visualize_opt(True), ["yes"]
         # backup_NNN or unknown
-        return [{"label": " Visualize recommendations",
-                 "value": "yes", "disabled": True}], []
+        return _visualize_opt(True), []
 
     # ---- clear selection when source or model changes --------------------
     @app.callback(

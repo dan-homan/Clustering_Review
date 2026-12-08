@@ -68,6 +68,14 @@ the 49 were a re-submit by a reviewer the very same round had already
 considered). They also inflated the picker's `[final − M]` badge and surfaced
 `Rec: <slug>` entries on closed sources.
 
+**Visualize recommendations is disabled too**, on the same predicate. The
+panel lock stops a reviewer *writing*, but `_load_for_source` still loads their
+`current/` draft into the panel's stores, and `_resolve_df_for_plot` composes
+the pending rec from that live state — so without this a reviewer could keep
+rendering a draft they can no longer finish or submit, which looks exactly like
+the live model. The checkbox greys out with `(source closed)` on its label and
+the resolver refuses server-side.
+
 Those 49 were retired to `<source>/late_submissions/` (manifest:
 `recommendations/_admin/late_submissions_2026-12-08.txt`), deliberately **not**
 folded into `notes/<source>.md`: a suggestion nobody acted on would confuse the

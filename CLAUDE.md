@@ -686,10 +686,28 @@ before summary + overlay build:
 
 | Model | Checkbox | Plots show |
 |---|---|---|
-| `current` | off (default) | raw current |
-| `current` | on | current + user's in-progress UI recs |
+| *(any, on a reviewer-locked source)* | **disabled/off**, label says `(source closed)` | raw that-model data |
+| `current` | off | raw current |
+| `current` | on (the default) | current + user's in-progress UI recs |
 | `backup_NNN` / `alt_model_<tag>` | disabled/off | raw that-model data |
 | `Rec: <slug>` | forced on | current + that reviewer's JSON recs |
+
+**The locked-source row wins over every other** (`_manage_visualize_checkbox`
+keys on `source-picker` as well as `model-picker`; `--admin` is never locked).
+A reviewer who can't *record* a recommendation mustn't be able to apply one
+either — the only thing left to visualize is their own `current/` draft, which
+is unfinishable, unsubmittable and on screen indistinguishable from the live
+model. Reviewer decision 2026-12-08.
+
+**The guard that matters is in `_resolve_df_for_plot`, not the checkbox.** A
+loaded draft does NOT reach the figures from its file: `_load_for_source` fills
+the panel's inputs/stores and `_resolve_df_for_plot` composes the pending rec
+from that **live UI state** (`build_rec_from_ui_state`) — and the panel lock is
+styling, so it doesn't stop the load. So the resolver re-tests
+`recommendations_locked` and refuses, same split as the feature-ID lock. Pinned
+by `tests/test_visualize_lock.py`, which drives the opinion through
+`cluster-feedback-table` with `visualize-checkbox` forced to `["yes"]` exactly
+as a stale client would.
 
 Model dropdown (`_populate_models`): `current` + `backup_*` + `alt_model_*` + a
 `Rec: <slug>` per **other-reviewer submitted** JSON (drafts never surfaced).
@@ -1352,6 +1370,9 @@ auto-discovered otherwise). For Drive data: use Google Drive for Desktop and poi
   NOTHING reads, deliberately not folded into `notes/` (a suggestion nobody
   acted on confuses the decision record). NB 483 of 485 sources are `final`,
   so the review page is now effectively read-only for reviewers sample-wide.
+  The same predicate also disables **Visualize recommendations** (see that
+  section) — otherwise a reviewer could still render a stale `current/` draft
+  they can no longer edit.
 - **`dcc.Dropdown` option labels must be `string | number`, never a component.**
   A component emits a dict → **React error #31**, which Dash's error boundary
   catches by **blanking the surrounding render pass** (so an unrelated panel

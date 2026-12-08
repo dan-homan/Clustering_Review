@@ -4,6 +4,59 @@ Changes are grouped by feature area, newest first.
 
 ---
 
+## 2026-12-08 — Winding the review round down: no stale visualize, empty queues
+
+Follow-on to closing finalized sources to recommendations, same day.
+
+**Visualize recommendations is now disabled on any reviewer-locked source.**
+The panel lock stops the *writing*, but `_load_for_source` still loads a
+reviewer's `current/` draft into the panel's stores and `_resolve_df_for_plot`
+composes the pending rec from that **live UI state** — not from the file — so a
+reviewer could go on rendering a draft they can no longer finish or submit, and
+on screen it is indistinguishable from the live model. On a finalized source
+that is pure confusion.
+
+- `_manage_visualize_checkbox` now keys on `source-picker` as well as
+  `model-picker`; the locked-source branch comes first and wins over every
+  model branch. Disabled, forced off, and the label reads `(source closed)` so
+  a control that greys out isn't read as a bug.
+- `_resolve_df_for_plot` re-tests `recommendations_locked` and refuses to apply
+  the composed rec. That — not the checkbox — is the guard: the UI state is
+  cosmetic, same split as the feature-ID lock. Verified by forcing
+  `visualize-checkbox` to `["yes"]` with a real opinion in
+  `cluster-feedback-table`, exactly as a stale client would.
+- Scope is `recommendations_locked`, i.e. `final` + `stage1` + `stage2`, not
+  just `final`: the reasoning is identical on a source whose baseline is still
+  being built. No effect on this sample (483 final, 0 stage 1/2) but it matters
+  for BK224. `--admin` is never locked, so the Stage-3 preview path is
+  untouched. Reviewer decision 2026-12-08.
+- Pinned by `tests/test_visualize_lock.py` — including the positive controls
+  (the same draft DOES render on an open source, and for an admin on the
+  finalized one), so the test can't pass by the figure simply being broken.
+
+**Every reviewer queue emptied** (data, not code): all 891 assignment records
+removed and the 455 now-moot per-source target dates cleared. Every source is
+finalized, so no queue entry meant anything any more.
+
+- Done through `apply_removals` / `save_store`, so the write is atomic and the
+  prior file is snapshotted into `_admin/backups/`.
+- Each reviewer's entry survives as an **empty list** — `remove_assignment` is
+  written that way on purpose, because `dashboard.known_reviewers` unions
+  `store.assignments.keys()` to keep a reviewer on the roster once their
+  submissions are archived. Clearing the dict outright would have dropped 8 of
+  the 11 off the dashboard along with their visible history.
+- Lifetime **Completed** is unaffected: it's a disk walk
+  (`all_review_submitters` ∪ `manual_reviews`), not the store. Verified after
+  the write — 12 reviewers on the roster, every queue 0, Completed intact
+  (homand 483, mll 244, gkalaitzidakis 164, …).
+- `team_members`, `paused_reviewers` and `manual_reviews` left alone.
+- Side effect, accepted: 59 unsubmitted `current/` drafts on finalized sources
+  now show as off-queue `✎N` in the admin reviewer summary (mll 26, vmakeev 7,
+  apushkarev 6, ttoscano 6, feppel 5, gkalaitzidakis 5, kik 2, eros 1,
+  pbenke 1). Deleting someone's draft is the admin's call, so they stand.
+
+---
+
 ## 2026-12-08 — A finalized source is closed to reviewer recommendations
 
 Found by inspection of the production `recommendations/` tree: 54 live
